@@ -3,6 +3,16 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { createAnonClient, createUserClient } from "./supabase.mjs";
 import { rewriteBody } from "./rewrite.mjs";
+import {
+  LEVEL_MILESTONES_CONFIG,
+  STREAK_MILESTONES_CONFIG,
+  applyProfileRewards,
+  buildLevelState,
+  buildStreakState as buildDashboardStreakState,
+  computeLevelMetrics,
+  handleDashboardApi,
+  recordDailyActivity
+} from "./dashboard-backend.mjs";
 
 const DEFAULT_AVATAR = "/assets/images/favicon/logo.png";
 const DAILY_CHECKIN_REWARD = 50;
@@ -10,27 +20,6 @@ const FREEZE_PRICE_DIAMOND = 5000;
 const FREEZE_MAX_OWNED = 7;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-const STREAK_MILESTONES_CONFIG = [
-  { days: 3, badge_code: "streak_3d", diamonds: 20, freeze_gift: 0, emit_feed: false },
-  { days: 7, badge_code: "streak_7d", diamonds: 50, freeze_gift: 0, emit_feed: false },
-  { days: 14, badge_code: "streak_14d", diamonds: 100, freeze_gift: 0, emit_feed: false },
-  { days: 30, badge_code: "streak_30d", diamonds: 200, freeze_gift: 1, frame_code: "frame_30d", emit_feed: true },
-  { days: 60, badge_code: "streak_60d", diamonds: 350, freeze_gift: 1, emit_feed: true },
-  { days: 90, badge_code: "streak_90d", diamonds: 500, freeze_gift: 1, background_code: "bg_streak_90d", emit_feed: true },
-  { days: 120, badge_code: "streak_120d", diamonds: 700, freeze_gift: 2, emit_feed: true },
-  { days: 180, badge_code: "streak_180d", diamonds: 1000, freeze_gift: 2, background_code: "bg_streak_180d", emit_feed: true },
-  { days: 270, badge_code: "streak_270d", diamonds: 1800, freeze_gift: 2, frame_code: "frame_270d", emit_feed: true },
-  { days: 365, badge_code: "streak_365d", diamonds: 3000, freeze_gift: 3, frame_code: "frame_year_dragon", background_code: "bg_year_dragon", emit_feed: true }
-];
-
-const LEVEL_MILESTONES_CONFIG = [
-  { level: 1, title: "Newcomer", min_xp: 0, reward_diamonds: 0 },
-  { level: 2, title: "Learner", min_xp: 250, reward_diamonds: 30 },
-  { level: 3, title: "Explorer", min_xp: 600, reward_diamonds: 50 },
-  { level: 5, title: "Speaker", min_xp: 1000, reward_diamonds: 100 },
-  { level: 10, title: "Master", min_xp: 3000, reward_diamonds: 300 }
-];
 
 function isoDateInTimezone(timeZone = "Asia/Ho_Chi_Minh", offsetDays = 0) {
   const target = new Date(Date.now() + offsetDays * 86400000);
@@ -378,6 +367,7 @@ function resolveSiteOrigin(req) {
 
 function normalizeProfileRow(row) {
   const todayStr = isoDateInTimezone();
+  const levelMetrics = computeLevelMetrics(row.xp ?? 0);
   return {
     id: row.id,
     uid: row.id,
@@ -402,10 +392,10 @@ function normalizeProfileRow(row) {
     checkin_dates: Array.isArray(row.checkin_dates) ? row.checkin_dates : [],
     claimed_streak_milestones: Array.isArray(row.claimed_streak_milestones) ? row.claimed_streak_milestones : [],
     claimed_level_milestones: Array.isArray(row.claimed_level_milestones) ? row.claimed_level_milestones : [],
-    level: Number(row.level ?? 1),
-    xp: Number(row.xp ?? 0),
-    level_xp: Number(row.level_xp ?? 0),
-    next_level_xp: Number(row.next_level_xp ?? 500),
+    level: levelMetrics.level,
+    xp: levelMetrics.totalXp,
+    level_xp: levelMetrics.currentXp,
+    next_level_xp: levelMetrics.nextLevelXp,
     premium: row.premium || { status: "active", is_lifetime: true, expires_at: null },
     selected_avatar_frame: row.selected_avatar_frame ?? null,
     selected_background: row.selected_background ?? null,
@@ -475,7 +465,7 @@ async function ensureProfile(userClient, authUser, extra = {}) {
     level: 1,
     xp: 0,
     level_xp: 0,
-    next_level_xp: 500,
+    next_level_xp: 250,
     premium: { status: "active", is_lifetime: true, expires_at: null },
     stats: defaultStats(),
     ranking_history: [],
@@ -655,34 +645,7 @@ function toUserInfo(profile) {
 }
 
 function buildStreakState(profile, timeZone) {
-  const todayStr = isoDateInTimezone(timeZone);
-  const checkedInToday =
-    profile.last_streak_day === todayStr ||
-    (Array.isArray(profile.checkin_dates) && profile.checkin_dates.includes(todayStr));
-  return {
-    current_streak: profile.current_streak || 0,
-    longest_streak: profile.longest_streak || 0,
-    freeze_count: profile.freeze_count || 0,
-    last_activity_date: profile.last_streak_date,
-    last_streak_date: profile.last_streak_date,
-    has_checked_in_today: checkedInToday,
-    checkin_dates: profile.checkin_dates || [],
-    claimed_milestones: profile.claimed_streak_milestones || []
-  };
-}
-
-function buildLevelState(profile) {
-  const currentXp = profile.level_xp ?? (profile.xp % 500);
-  const nextLevelXp = profile.next_level_xp || 500;
-  return {
-    level: profile.level || 1,
-    level_number: profile.level || 1,
-    xp: profile.xp || 0,
-    current_xp: currentXp,
-    next_level_xp: nextLevelXp,
-    total_xp: profile.xp || 0,
-    progress_percent: Math.min(100, Math.round((currentXp / nextLevelXp) * 100))
-  };
+  return buildDashboardStreakState(profile, timeZone, isoDateInTimezone);
 }
 
 function mapSupabaseAuthError(error) {
@@ -1492,6 +1455,22 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
       sendJson(req, res, 400, { status: "error", message: error.message, data: null });
       return true;
     }
+    await resolved.userClient
+      .from("vocab_learning_progress")
+      .upsert(
+        {
+          user_id: resolved.profile.id,
+          card_id: data.id,
+          deck_id: body.deckId || body.deck_id || null,
+          group_id: body.groupId || body.group_id || null,
+          word: data.word || word,
+          card_payload: data.payload || body,
+          state: "learning",
+          next_review_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        },
+        { onConflict: "user_id,card_id" }
+      );
     sendJson(
       req,
       res,
@@ -1519,6 +1498,11 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
       sendJson(req, res, 400, { status: "error", message: error.message, data: null });
       return true;
     }
+    await resolved.userClient
+      .from("vocab_learning_progress")
+      .delete()
+      .eq("card_id", targetId)
+      .eq("user_id", resolved.profile.id);
     sendJson(req, res, 200, { status: "success", message: "Deleted", data: { deleted: true, _id: targetId } }, cookieHeaders(resolved));
     return true;
   }
@@ -1687,30 +1671,29 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
       }
     }
 
-    const newDiamonds = (profile.diamonds || 0) + DAILY_CHECKIN_REWARD + bonusDiamonds;
+    const totalDiamondsDelta = DAILY_CHECKIN_REWARD + bonusDiamonds;
     const nowMs = Date.now();
-    const { data: updated, error } = await resolved.userClient
-      .from("profiles")
-      .update({
-        current_streak: currentStreak,
-        longest_streak: longestStreak,
-        freeze_count: freezeCount,
-        last_streak_day: todayStr,
-        last_streak_date: nowMs,
-        checkin_dates: checkinDates,
-        claimed_streak_milestones: claimedMilestones,
-        diamonds: newDiamonds,
-        updated_at: new Date(nowMs).toISOString()
-      })
-      .eq("id", profile.id)
-      .select("*")
-      .single();
-
-    if (error) {
-      sendJson(req, res, 400, { status: "error", message: error.message, data: null });
-      return true;
-    }
-    const nextProfile = normalizeProfileRow(updated);
+    const rewardResult = await applyProfileRewards(
+      resolved.userClient,
+      profile,
+      {
+        xpDelta: 25,
+        diamondsDelta: totalDiamondsDelta,
+        checkedIn: true,
+        tz,
+        extraProfileFields: {
+          current_streak: currentStreak,
+          longest_streak: longestStreak,
+          freeze_count: freezeCount,
+          last_streak_day: todayStr,
+          last_streak_date: nowMs,
+          checkin_dates: checkinDates,
+          claimed_streak_milestones: claimedMilestones
+        }
+      },
+      { isoDateInTimezone, isValidMissionsPayload, createDefaultMissions, normalizeProfileRow }
+    );
+    const nextProfile = rewardResult.profile;
     sendJson(
       req,
       res,
@@ -1721,6 +1704,7 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
         data: {
           already_counted_today: false,
           daily_reward_diamonds: DAILY_CHECKIN_REWARD,
+          xp_earned: rewardResult.xpEarned,
           freeze_used: freezeUsed,
           milestone_reached: milestone,
           ...buildStreakState(nextProfile, tz),
@@ -1731,6 +1715,29 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
     );
     return true;
   }
+
+  const dashboardHandled = await handleDashboardApi({
+    req,
+    res,
+    url,
+    method,
+    pathname,
+    dataDir,
+    publicDir,
+    helpers: {
+      sendJson,
+      requireAuth,
+      resolveSession,
+      parseJsonBody,
+      cookieHeaders,
+      isoDateInTimezone,
+      getTimezone,
+      isValidMissionsPayload,
+      createDefaultMissions,
+      normalizeProfileRow
+    }
+  });
+  if (dashboardHandled) return true;
 
   if (pathname === "/api/streak/freeze/buy" && method === "POST") {
     const resolved = await requireAuth(req, res);
@@ -1771,38 +1778,6 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
     return true;
   }
 
-  if (pathname === "/api/streak/calendar" && method === "GET") {
-    const resolved = await requireAuth(req, res);
-    if (!resolved) return true;
-    const from = url.searchParams.get("from");
-    const to = url.searchParams.get("to");
-    const dates = (resolved.profile.checkin_dates || []).filter((d) => (!from || d >= from) && (!to || d <= to));
-    sendJson(req, res, 200, { status: "success", message: "OK", data: { dates, checkin_dates: dates } }, cookieHeaders(resolved));
-    return true;
-  }
-
-  if (pathname === "/api/streak/milestones" && method === "GET") {
-    const resolved = await resolveSession(req);
-    const claimed = new Set(resolved?.profile?.claimed_streak_milestones || []);
-    const current = resolved?.profile?.current_streak || 0;
-    sendJson(
-      req,
-      res,
-      200,
-      {
-        status: "success",
-        message: "OK",
-        data: STREAK_MILESTONES_CONFIG.map((m) => ({
-          ...m,
-          reached: current >= m.days,
-          claimed: claimed.has(m.days)
-        }))
-      },
-      cookieHeaders(resolved)
-    );
-    return true;
-  }
-
   if (/^\/api\/streak\/milestones\/\d+\/claim$/.test(pathname) && method === "POST") {
     const resolved = await requireAuth(req, res);
     if (!resolved) return true;
@@ -1831,6 +1806,9 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
           updated_at: new Date().toISOString()
         })
         .eq("id", profile.id);
+      await recordDailyActivity(resolved.userClient, profile.id, isoDateInTimezone(getTimezone(req, null)), {
+        diamonds_earned: milestone.diamonds || 0
+      });
     }
     sendJson(req, res, 200, { status: "success", message: "Claimed", data: { diamonds, freeze_count: freezeCount, milestone } }, cookieHeaders(resolved));
     return true;
@@ -1845,28 +1823,6 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
 
   if (pathname === "/api/level/config" && method === "GET") {
     sendJson(req, res, 200, { status: "success", message: "OK", data: { levels: LEVEL_MILESTONES_CONFIG } });
-    return true;
-  }
-
-  if (pathname === "/api/level/milestones" && method === "GET") {
-    const resolved = await resolveSession(req);
-    const claimed = new Set(resolved?.profile?.claimed_level_milestones || []);
-    const level = resolved?.profile?.level || 1;
-    sendJson(
-      req,
-      res,
-      200,
-      {
-        status: "success",
-        message: "OK",
-        data: LEVEL_MILESTONES_CONFIG.map((m) => ({
-          ...m,
-          reached: level >= m.level,
-          claimed: claimed.has(m.level)
-        }))
-      },
-      cookieHeaders(resolved)
-    );
     return true;
   }
 
@@ -1893,6 +1849,9 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
           updated_at: new Date().toISOString()
         })
         .eq("id", profile.id);
+      await recordDailyActivity(resolved.userClient, profile.id, isoDateInTimezone(getTimezone(req, null)), {
+        diamonds_earned: milestone.reward_diamonds || 0
+      });
     }
     sendJson(req, res, 200, { status: "success", message: "Claimed", data: { diamonds, milestone } }, cookieHeaders(resolved));
     return true;
@@ -1928,7 +1887,22 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
     const resolved = await requireAuth(req, res);
     if (!resolved) return true;
     const missionType = pathname.split("/")[3];
-    const todayStr = isoDateInTimezone(getTimezone(req, null));
+    const tz = getTimezone(req, null);
+    const todayStr = isoDateInTimezone(tz);
+    const contentType = req.headers["content-type"] || "";
+    let submittedScore = null;
+    if (contentType.includes("multipart/form-data")) {
+      const rawBuf = await readRawBody(req);
+      const parsed = parseMultipartFormData(contentType, rawBuf);
+      if (parsed.fields?.score !== undefined && Number.isFinite(Number(parsed.fields.score))) {
+        submittedScore = Math.max(0, Math.min(100, Math.round(Number(parsed.fields.score))));
+      }
+    } else {
+      const body = await parseJsonBody(req);
+      if (body && body.score !== undefined && Number.isFinite(Number(body.score))) {
+        submittedScore = Math.max(0, Math.min(100, Math.round(Number(body.score))));
+      }
+    }
     const missions = isValidMissionsPayload(resolved.profile.missions, todayStr)
       ? resolved.profile.missions
       : createDefaultMissions(todayStr);
@@ -1938,16 +1912,39 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
       return {
         ...item,
         status: nextStatus,
+        score: submittedScore ?? item.score ?? (missionType === "shadowing" ? 90 : undefined),
         attempts: typeof item.attempts === "number" ? item.attempts + 1 : item.attempts
       };
     });
     const nextMissions = { date: todayStr, items };
-    await resolved.userClient
-      .from("profiles")
-      .update({ missions: nextMissions, updated_at: new Date().toISOString() })
-      .eq("id", resolved.profile.id);
+    const rewardResult = await applyProfileRewards(
+      resolved.userClient,
+      resolved.profile,
+      {
+        xpDelta: 15,
+        activityType: missionType,
+        activityCount: 1,
+        tz,
+        extraProfileFields: { missions: nextMissions }
+      },
+      { isoDateInTimezone, isValidMissionsPayload, createDefaultMissions, normalizeProfileRow }
+    );
     const updatedMission = items.find((item) => item.type === missionType) || null;
-    sendJson(req, res, 200, { status: "success", message: "OK", data: { mission: updatedMission } }, cookieHeaders(resolved));
+    sendJson(
+      req,
+      res,
+      200,
+      {
+        status: "success",
+        message: "OK",
+        data: {
+          mission: updatedMission,
+          xp_earned: rewardResult.xpEarned,
+          level_state: rewardResult.levelState
+        }
+      },
+      cookieHeaders(resolved)
+    );
     return true;
   }
 
@@ -1955,7 +1952,8 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
     const resolved = await requireAuth(req, res);
     if (!resolved) return true;
     const missionType = pathname.split("/")[3];
-    const todayStr = isoDateInTimezone(getTimezone(req, null));
+    const tz = getTimezone(req, null);
+    const todayStr = isoDateInTimezone(tz);
     const missions = isValidMissionsPayload(resolved.profile.missions, todayStr)
       ? resolved.profile.missions
       : createDefaultMissions(todayStr);
@@ -1969,23 +1967,36 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
       return true;
     }
     const reward = Number(current.reward_diamonds || 30);
-    const newDiamonds = (resolved.profile.diamonds || 0) + reward;
+    const xpReward = 50;
     const items = missions.items.map((item) => (item.type === missionType ? { ...item, status: "claimed" } : item));
     const nextMissions = { date: todayStr, items };
-    await resolved.userClient
-      .from("profiles")
-      .update({
-        missions: nextMissions,
-        diamonds: newDiamonds,
-        updated_at: new Date().toISOString()
-      })
-      .eq("id", resolved.profile.id);
+    const rewardResult = await applyProfileRewards(
+      resolved.userClient,
+      resolved.profile,
+      {
+        xpDelta: xpReward,
+        diamondsDelta: reward,
+        tz,
+        extraProfileFields: { missions: nextMissions }
+      },
+      { isoDateInTimezone, isValidMissionsPayload, createDefaultMissions, normalizeProfileRow }
+    );
     const updatedMission = items.find((item) => item.type === missionType);
     sendJson(
       req,
       res,
       200,
-      { status: "success", message: "Claimed", data: { diamonds_granted: reward, diamonds: newDiamonds, mission: updatedMission } },
+      {
+        status: "success",
+        message: "Claimed",
+        data: {
+          diamonds_granted: reward,
+          xp_earned: xpReward,
+          diamonds: rewardResult.profile.diamonds,
+          level_state: rewardResult.levelState,
+          mission: updatedMission
+        }
+      },
       cookieHeaders(resolved)
     );
     return true;
@@ -2081,10 +2092,22 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
           total_time: totalSeconds
         }
       };
-      await resolved.userClient
-        .from("profiles")
-        .update({ learning_sessions: nextSessions, stats: nextStats, updated_at: new Date(now).toISOString() })
-        .eq("id", resolved.profile.id);
+      const xpDelta = delta >= 15 ? Math.max(1, Math.floor(delta / 30)) : 0;
+      const tz = getTimezone(req, null);
+      await applyProfileRewards(
+        resolved.userClient,
+        resolved.profile,
+        {
+          xpDelta,
+          activeSeconds: delta,
+          tz,
+          extraProfileFields: {
+            learning_sessions: nextSessions,
+            stats: nextStats
+          }
+        },
+        { isoDateInTimezone, isValidMissionsPayload, createDefaultMissions, normalizeProfileRow }
+      );
     }
     sendJson(req, res, 200, { status: "success", message: "OK", data: { ok: true } }, cookieHeaders(resolved));
     return true;
@@ -2106,64 +2129,6 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
     return true;
   }
 
-  if (pathname.startsWith("/api/sentences/review") && method === "GET") {
-    if (pathname.endsWith("/count")) {
-      sendJson(req, res, 200, { status: "success", message: "OK", data: { count: 0 } });
-      return true;
-    }
-    sendJson(req, res, 200, {
-      status: "success",
-      message: "OK",
-      data: {
-        total_count: 0,
-        normal_sentences: [],
-        shadowing_sentences: []
-      }
-    });
-    return true;
-  }
-
-  if (pathname === "/api/learning-vocabulary/stats" && method === "GET") {
-    sendJson(req, res, 200, {
-      status: "success",
-      message: "OK",
-      data: {
-        total_cards: 0,
-        new_cards: 0,
-        learning_cards: 0,
-        reviewing_cards: 0,
-        review_cards: 0,
-        mastered_cards: 0,
-        due_cards: 0,
-        due_today: 0,
-        total_reviews: 0,
-        accuracy: 0,
-        today_learned: 0,
-        today_reviewed: 0,
-        streak_days: 0
-      }
-    });
-    return true;
-  }
-
-  if (pathname === "/api/learning-vocabulary/session/current" && method === "GET") {
-    sendJson(req, res, 200, {
-      status: "success",
-      message: "OK",
-      data: null
-    });
-    return true;
-  }
-
-  if (pathname === "/api/learning-vocabulary/session/history" && method === "GET") {
-    sendJson(req, res, 200, {
-      status: "success",
-      message: "OK",
-      data: { sessions: [] }
-    });
-    return true;
-  }
-
   if (pathname.startsWith("/api/learning-vocabulary/groups-progress/") && method === "GET") {
     sendJson(req, res, 200, {
       status: "success",
@@ -2178,33 +2143,6 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
       status: "success",
       message: "OK",
       data: { cards: [], words: [], items: [], total: 0, pagination: { page: 1, limit: 20, total: 0, totalPages: 1 } }
-    });
-    return true;
-  }
-
-  if ((pathname === "/api/learning-vocabulary/cards/due" || pathname === "/api/learning-vocabulary/enc/due") && method === "GET") {
-    sendJson(req, res, 200, {
-      status: "success",
-      message: "OK",
-      data: { cards: [], total: 0, items: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 1 } }
-    });
-    return true;
-  }
-
-  if (pathname === "/api/learning-vocabulary/session/start" && method === "POST") {
-    sendJson(req, res, 200, {
-      status: "success",
-      message: "OK",
-      data: { session: { _id: "session_default", cards: [], status: "completed" } }
-    });
-    return true;
-  }
-
-  if (pathname === "/api/learning-vocabulary/submit" && method === "POST") {
-    sendJson(req, res, 200, {
-      status: "success",
-      message: "OK",
-      data: { success: true }
     });
     return true;
   }

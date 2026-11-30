@@ -13,8 +13,8 @@ const TEXT_REWRITES = [
   ["Google veya Apple", "Google"],
   ["Google чи Apple", "Google"],
   ["Google 或 Apple", "Google"],
-  ["/favicon/96x96.png\"", "/favicon/96x96.png?v=tuandat14\""],
-  ["/assets/images/favicon/logo.png\"", "/assets/images/favicon/logo.png?v=tuandat14\""]
+  ["/favicon/96x96.png\"", "/favicon/96x96.png?v=tuandat15\""],
+  ["/assets/images/favicon/logo.png\"", "/assets/images/favicon/logo.png?v=tuandat15\""]
 ];
 
 const NEW_LOGO_IMAGE_MARKUP =
@@ -143,7 +143,7 @@ export function rewriteBody(bodyText) {
     }
   }
   if (result.includes("/_next/static/")) {
-    result = result.replace(/(src|href)="(\/_next\/static\/[^"?]+\.(?:js|css))(?:\?v=[^"]*)?"/g, '$1="$2?v=tuandat14"');
+    result = result.replace(/(src|href)="(\/_next\/static\/[^"?]+\.(?:js|css))(?:\?v=[^"]*)?"/g, '$1="$2?v=tuandat15"');
   }
   return result;
 }
