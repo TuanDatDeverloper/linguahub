@@ -1,6 +1,7 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { createAnonClient } from "./supabase.mjs";
+import lessonMediaMap from "./lesson-media-map.json" with { type: "json" };
 
 const BUILD_ID = "5yvq-OgoPecVqxR6LR8-B";
 const LESSON_PAYLOAD_KEY = "1sDbzv+sd1Lr+rhGYGf5Iyc+lFPFDTb6jgm58Zjfri4=";
@@ -17,6 +18,7 @@ const TOPIC_TEMPLATE_DATA_REL = `_next/data/${BUILD_ID}/vi/topics/movie-short-cl
 
 let catalogCache = null;
 const youtubeCache = new Map();
+const youtubeSearchCache = new Map();
 const dictionaryCache = new Map();
 
 function base64ToBytes(b64) {
@@ -404,6 +406,114 @@ function extractBalancedJson(source, marker) {
   return null;
 }
 
+function findVideoRenderers(obj, out = []) {
+  if (!obj || typeof obj !== "object") return out;
+  if (obj.videoRenderer && obj.videoRenderer.videoId) {
+    const v = obj.videoRenderer;
+    out.push({
+      videoId: v.videoId,
+      title: v.title?.runs?.map((r) => r.text).join("") || "",
+      duration: v.lengthText?.simpleText || ""
+    });
+    if (out.length >= 10) return out;
+  }
+  if (Array.isArray(obj)) {
+    for (const item of obj) {
+      findVideoRenderers(item, out);
+      if (out.length >= 10) break;
+    }
+  } else {
+    for (const k of Object.keys(obj)) {
+      findVideoRenderers(obj[k], out);
+      if (out.length >= 10) break;
+    }
+  }
+  return out;
+}
+
+function scoreSearchCandidate(cand, targetTokens, targetSec) {
+  const candTokens = new Set(
+    String(cand.title || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length > 1)
+  );
+  let overlap = 0;
+  for (const t of targetTokens) {
+    if (candTokens.has(t)) overlap += 1;
+  }
+  const titleScore = targetTokens.length ? overlap / targetTokens.length : 0;
+  const candSec = cand.duration ? parseDurationToSeconds(cand.duration) : 0;
+  let durScore = 0;
+  if (targetSec > 0 && candSec > 0) {
+    const diff = Math.abs(candSec - targetSec);
+    if (diff <= 5) durScore = 1;
+    else if (diff <= 20) durScore = 0.7;
+    else if (diff <= 60) durScore = 0.4;
+    else if (diff <= 180) durScore = 0.15;
+  }
+  return titleScore * 2 + durScore;
+}
+
+async function isYoutubeEmbeddable(videoId) {
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`,
+      { signal: AbortSignal.timeout(5000) }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function searchYoutubeVideoId(title, topicName = "", targetSec = 0) {
+  const cleanTitle = String(title || "").replace(/[|?:!"'()[\]]/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleanTitle) return null;
+  const cacheKey = `${cleanTitle}__${topicName}`;
+  const cached = youtubeSearchCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+    return cached.videoId;
+  }
+
+  const targetTokens = cleanTitle
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length > 1);
+  const queries = [
+    topicName ? `${cleanTitle} ${topicName}` : cleanTitle,
+    `${cleanTitle} English`
+  ];
+
+  for (const q of queries) {
+    try {
+      const res = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`, {
+        signal: AbortSignal.timeout(7000),
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          "Accept-Language": "en-US,en;q=0.9"
+        }
+      });
+      if (!res.ok) continue;
+      const html = await res.text();
+      const data = extractBalancedJson(html, "var ytInitialData =");
+      const candidates = findVideoRenderers(data)
+        .map((c) => ({ ...c, score: scoreSearchCandidate(c, targetTokens, targetSec) }))
+        .sort((a, b) => b.score - a.score);
+      for (const cand of candidates.slice(0, 6)) {
+        if (/^[a-zA-Z0-9_-]{11}$/.test(cand.videoId) && (await isYoutubeEmbeddable(cand.videoId))) {
+          youtubeSearchCache.set(cacheKey, { ts: Date.now(), videoId: cand.videoId });
+          return cand.videoId;
+        }
+      }
+    } catch {}
+  }
+
+  youtubeSearchCache.set(cacheKey, { ts: Date.now(), videoId: null });
+  return null;
+}
+
 export async function fetchYoutubeLessonData(rawUrl, hints = {}) {
   const videoId = extractYoutubeVideoId(rawUrl);
   if (!videoId) return null;
@@ -678,16 +788,36 @@ export async function buildDynamicDictationLessonData(slug, locale = "vi", ctx =
       lessonProgress: null
     };
   } else {
+    const normalizedSlug = slugifyText(slug);
     const catLesson =
       catalog.lessonMap.get(slug) ||
-      catalog.staticCommunity.find((l) => l.slug === slug || l._id === slug) ||
-      catalog.staticShorts.find((l) => l.slug === slug || l._id === slug);
+      catalog.lessonMap.get(normalizedSlug) ||
+      catalog.staticCommunity.find((l) => l.slug === slug || l.slug === normalizedSlug || l._id === slug) ||
+      catalog.staticShorts.find((l) => l.slug === slug || l.slug === normalizedSlug || l._id === slug);
 
     if (!catLesson) return null;
 
+    let resolvedUrl = catLesson.url || "";
+    let resolvedType = catLesson.type || "youtube";
+    if (!resolvedUrl) {
+      let mappedId = lessonMediaMap[catLesson.slug] || lessonMediaMap[normalizedSlug] || "";
+      if (!mappedId) {
+        mappedId =
+          (await searchYoutubeVideoId(
+            catLesson.title,
+            catLesson.topic_id?.name || "",
+            parseDurationToSeconds(catLesson.duration)
+          )) || "";
+      }
+      if (/^[a-zA-Z0-9_-]{11}$/.test(mappedId)) {
+        resolvedUrl = `https://www.youtube.com/watch?v=${mappedId}`;
+        resolvedType = "youtube";
+      }
+    }
+
     let sentences = [];
-    if (catLesson.url && extractYoutubeVideoId(catLesson.url)) {
-      const yt = await fetchYoutubeLessonData(catLesson.url, {
+    if (resolvedUrl && extractYoutubeVideoId(resolvedUrl)) {
+      const yt = await fetchYoutubeLessonData(resolvedUrl, {
         title: catLesson.title,
         duration: catLesson.duration,
         difficulty: catLesson.difficulty,
@@ -725,8 +855,8 @@ export async function buildDynamicDictationLessonData(slug, locale = "vi", ctx =
       topic_id: topicInfo,
       slug: catLesson.slug,
       difficulty: catLesson.difficulty || "B1",
-      type: catLesson.type || "youtube",
-      url: catLesson.url || "",
+      type: resolvedType,
+      url: resolvedUrl,
       audio_url: catLesson.audio_url || undefined,
       is_pro: false,
       sentence_ids: sentences,
