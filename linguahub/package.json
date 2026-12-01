@@ -6,9 +6,13 @@
   "scripts": {
     "start": "node server.mjs",
     "serve": "node server.mjs",
-    "verify": "node scripts/verify.mjs"
+    "verify": "node scripts/verify.mjs",
+    "deploy": "wrangler deploy"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.119.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.169.1"
   }
 }

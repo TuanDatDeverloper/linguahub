@@ -384,19 +384,24 @@ const CAPTURED_YOUTUBE_META = {
   }
 };
 
-async function buildDailyLessonsList(dataDir, publicDir) {
-  let buildId = "5yvq-OgoPecVqxR6LR8-B";
-  try {
-    const routesRaw = await fsp.readFile(path.join(dataDir, "routes.json"), "utf8");
-    const routesParsed = JSON.parse(routesRaw);
-    if (routesParsed?.buildId) buildId = routesParsed.buildId;
-  } catch {
+async function buildDailyLessonsList(dataDir, publicDir, assetReader = null) {
+  let buildId = assetReader?.buildId || "5yvq-OgoPecVqxR6LR8-B";
+  if (!assetReader?.readPublicText) {
+    try {
+      const routesRaw = await fsp.readFile(path.join(dataDir, "routes.json"), "utf8");
+      const routesParsed = JSON.parse(routesRaw);
+      if (routesParsed?.buildId) buildId = routesParsed.buildId;
+    } catch {
+    }
   }
 
   const metaBySlug = new Map(Object.entries(CAPTURED_YOUTUBE_META));
   for (const fixtureName of ["lessons.6f9f17e7ca.json", "lessons.6a012a80a3.json"]) {
     try {
-      const raw = await fsp.readFile(path.join(publicDir, "api", fixtureName), "utf8");
+      const raw = assetReader?.readPublicText
+        ? await assetReader.readPublicText(`api/${fixtureName}`)
+        : await fsp.readFile(path.join(publicDir, "api", fixtureName), "utf8");
+      if (!raw) continue;
       const parsed = JSON.parse(raw);
       const list = parsed?.data?.data?.lessons || parsed?.data?.lessons || [];
       for (const l of list) {
@@ -432,23 +437,31 @@ async function buildDailyLessonsList(dataDir, publicDir) {
     "cam-20-test-1-part-2"
   ];
 
-  const hasCapturedData = (slug) => {
+  const hasCapturedData = async (slug) => {
     for (const loc of ["vi", "en"]) {
-      const p = path.join(publicDir, "_next", "data", buildId, loc, "lessons", "dictation", `${slug}.json`);
-      if (fs.existsSync(p)) return true;
+      const rel = `_next/data/${buildId}/${loc}/lessons/dictation/${slug}.json`;
+      if (assetReader?.existsPublic) {
+        if (await assetReader.existsPublic(rel)) return true;
+      } else {
+        const p = path.join(publicDir, "_next", "data", buildId, loc, "lessons", "dictation", `${slug}.json`);
+        if (fs.existsSync(p)) return true;
+      }
     }
     return false;
   };
 
   const results = [];
   for (const slug of preferredOrder) {
-    if (!hasCapturedData(slug)) continue;
+    if (!(await hasCapturedData(slug))) continue;
     const item = metaBySlug.get(slug);
     if (!item) continue;
     let thumb = item.thumbnail || "/assets/images/penguin-mascot.png";
     if (thumb.startsWith("/assets/")) {
-      const diskPath = path.join(publicDir, thumb.replace(/^\/+/, ""));
-      if (!fs.existsSync(diskPath)) thumb = "/assets/images/penguin-mascot.png";
+      const relThumb = thumb.replace(/^\/+/, "");
+      const exists = assetReader?.existsPublic
+        ? await assetReader.existsPublic(relThumb)
+        : fs.existsSync(path.join(publicDir, relThumb));
+      if (!exists) thumb = "/assets/images/penguin-mascot.png";
     }
     results.push({ ...item, thumbnail: thumb, is_pro: false });
   }
@@ -456,7 +469,7 @@ async function buildDailyLessonsList(dataDir, publicDir) {
 }
 
 export async function handleDashboardApi(ctx) {
-  const { req, res, url, method, pathname, dataDir, publicDir, helpers } = ctx;
+  const { req, res, url, method, pathname, dataDir, publicDir, assetReader, helpers } = ctx;
   const {
     sendJson,
     requireAuth,
@@ -468,7 +481,7 @@ export async function handleDashboardApi(ctx) {
   } = helpers;
 
   if (pathname === "/api/lessons/daily" && method === "GET") {
-    const lessons = await buildDailyLessonsList(dataDir, publicDir);
+    const lessons = await buildDailyLessonsList(dataDir, publicDir, assetReader);
     sendJson(req, res, 200, { status: "success", message: "OK", data: lessons });
     return true;
   }

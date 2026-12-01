@@ -1,0 +1,447 @@
+import apiFixturesData from "./public/api/_fixtures.json" with { type: "json" };
+import { contentTypeFor, isTextContentType } from "./lib/mime.mjs";
+import { rewriteBody } from "./lib/rewrite.mjs";
+import { resolveApiFixture } from "./lib/api-fixtures.mjs";
+import { handleAuthAndUserApi } from "./lib/auth-backend.mjs";
+
+const MUTABLE_CACHE = "no-cache";
+const BUILD_ID = "5yvq-OgoPecVqxR6LR8-B";
+
+const BLOCKED_BILLING_PAGE_RE = /^\/(?:[a-z]{2}\/)?(?:pricing|checkout|activation|affiliate)(?:\/|$)/i;
+const BLOCKED_BILLING_DATA_RE = /^\/_next\/data\/[^/]+\/(?:[a-z]{2}\/)?(?:pricing|checkout|activation|affiliate)\.json$/i;
+const SHADOWING_DATA_RE = /^\/_next\/data\/[^/]+\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/shadowing\/([^/]+)\.json$/i;
+const SHADOWING_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/shadowing\/([^/]+)\/?$/i;
+const DICTATION_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/dictation\/([^/]+)\.json$/i;
+const DICTATION_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/dictation\/([^/]+)\/?$/i;
+const PROFILE_SUB_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?profile\/[^/]+\/?$/i;
+const BLOCKED_BILLING_API_PREFIXES = [
+  "/api/prices",
+  "/api/promo/active",
+  "/api/affiliate",
+  "/api/orders",
+  "/api/payment",
+  "/api/activation"
+];
+
+const apiManifest = new Map();
+for (const [key, value] of Object.entries(apiFixturesData)) {
+  if (typeof value === "string") {
+    apiManifest.set(key, { relFile: value, status: 200 });
+  } else if (value && typeof value === "object" && typeof value.file === "string") {
+    apiManifest.set(key, { relFile: value.file, status: Number(value.status ?? 200) });
+  }
+}
+
+function syncEnv(env) {
+  if (!env) return;
+  if (typeof env.SUPABASE_URL === "string" && env.SUPABASE_URL) {
+    process.env.SUPABASE_URL = env.SUPABASE_URL;
+  }
+  if (typeof env.SUPABASE_PUBLISHABLE_KEY === "string" && env.SUPABASE_PUBLISHABLE_KEY) {
+    process.env.SUPABASE_PUBLISHABLE_KEY = env.SUPABASE_PUBLISHABLE_KEY;
+  }
+  if (typeof env.SITE_URL === "string" && env.SITE_URL) {
+    process.env.SITE_URL = env.SITE_URL;
+  }
+}
+
+function safeCleanPath(rawPath) {
+  const normalized = rawPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!normalized || normalized.includes("..")) return null;
+  return normalized;
+}
+
+function createAssetReader(env, origin) {
+  async function fetchAsset(relPath, method = "GET") {
+    const clean = safeCleanPath(relPath);
+    if (!clean) return new Response(null, { status: 404 });
+    const targetUrl = new URL(`/${clean}`, origin);
+    return env.ASSETS.fetch(new Request(targetUrl.toString(), { method }));
+  }
+
+  return {
+    buildId: BUILD_ID,
+    fetchAsset,
+    async readPublicText(relPath) {
+      const res = await fetchAsset(relPath, "GET");
+      if (!res.ok) return null;
+      return res.text();
+    },
+    async existsPublic(relPath) {
+      let res = await fetchAsset(relPath, "HEAD");
+      if (res.status === 405) {
+        res = await fetchAsset(relPath, "GET");
+      }
+      return res.ok;
+    }
+  };
+}
+
+async function resolveStaticAsset(env, origin, pathname, method = "GET") {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    decoded = pathname;
+  }
+  const clean = decoded.replace(/^\/+/, "");
+  const candidates = [];
+  if (clean === "") {
+    candidates.push("index.html");
+  } else if (decoded.endsWith("/")) {
+    candidates.push(`${clean}index.html`);
+  } else {
+    candidates.push(clean);
+    candidates.push(`${clean}/index.html`);
+    const lastSeg = clean.split("/").pop() || "";
+    if (!lastSeg.includes(".")) {
+      candidates.push(`${clean}.html`);
+    }
+  }
+
+  for (const candidate of candidates) {
+    const safe = safeCleanPath(candidate);
+    if (!safe) continue;
+    const targetUrl = new URL(`/${safe}`, origin);
+    const res = await env.ASSETS.fetch(new Request(targetUrl.toString(), { method: method === "HEAD" ? "HEAD" : "GET" }));
+    if (res.ok) {
+      return { response: res, assetPath: safe };
+    }
+  }
+  return null;
+}
+
+async function sendAssetResponse(request, assetResponse, assetPath, { status = 200, rewrite = true } = {}) {
+  const contentType = contentTypeFor(assetPath) || assetResponse.headers.get("content-type") || "application/octet-stream";
+  const text = isTextContentType(contentType);
+  const headers = new Headers();
+  headers.set("content-type", contentType);
+  headers.set("cache-control", MUTABLE_CACHE);
+  headers.set("access-control-allow-origin", "*");
+  headers.set("access-control-allow-private-network", "true");
+
+  if (text && rewrite) {
+    const raw = await assetResponse.text();
+    const rewritten = rewriteBody(raw);
+    const bodyBytes = new TextEncoder().encode(rewritten);
+    headers.set("content-length", String(bodyBytes.byteLength));
+    return new Response(request.method === "HEAD" ? null : bodyBytes, { status, headers });
+  }
+
+  const len = assetResponse.headers.get("content-length");
+  if (len) headers.set("content-length", len);
+  return new Response(request.method === "HEAD" ? null : assetResponse.body, { status, headers });
+}
+
+async function invokeNodeHandler(request, url, assetReader) {
+  const reqHeaders = {};
+  for (const [k, v] of request.headers.entries()) {
+    reqHeaders[k.toLowerCase()] = v;
+  }
+
+  const hasBody = request.method !== "GET" && request.method !== "HEAD";
+  const rawBody = hasBody ? Buffer.from(await request.arrayBuffer()) : Buffer.alloc(0);
+
+  const req = {
+    method: request.method,
+    headers: reqHeaders,
+    async *[Symbol.asyncIterator]() {
+      if (rawBody.length > 0) {
+        yield rawBody;
+      }
+    }
+  };
+
+  let resStatus = 200;
+  const resHeaders = new Headers();
+  let resBody = null;
+
+  const res = {
+    writeHead(status, headersObj = {}) {
+      resStatus = status;
+      for (const [k, v] of Object.entries(headersObj)) {
+        if (Array.isArray(v)) {
+          for (const item of v) {
+            resHeaders.append(k, String(item));
+          }
+        } else if (v !== undefined && v !== null) {
+          resHeaders.set(k, String(v));
+        }
+      }
+    },
+    end(chunk) {
+      if (chunk !== undefined && chunk !== null) {
+        resBody = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      }
+    }
+  };
+
+  const handled = await handleAuthAndUserApi(req, res, url, "", "", assetReader);
+  if (!handled) return null;
+
+  return new Response(request.method === "HEAD" ? null : resBody, {
+    status: resStatus,
+    headers: resHeaders
+  });
+}
+
+async function findLessonDataJsonAsset(assetReader, buildId, locale, slug) {
+  const localesToTry = Array.from(new Set([locale, "vi", "en"].filter(Boolean)));
+  for (const loc of localesToTry) {
+    const rel = `_next/data/${buildId}/${loc}/lessons/dictation/${slug}.json`;
+    const res = await assetReader.fetchAsset(rel, "GET");
+    if (res.ok) {
+      return { response: res, assetPath: rel };
+    }
+  }
+  return null;
+}
+
+async function sendDynamicDictationPage(request, assetReader, locale, slug) {
+  const dataAsset = await findLessonDataJsonAsset(assetReader, BUILD_ID, locale, slug);
+  if (!dataAsset) return null;
+  const templateRes = await assetReader.fetchAsset("vi/lessons/dictation/movie-short-clip.html", "GET");
+  if (!templateRes.ok) return null;
+
+  const [templateHtml, lessonDataRaw] = await Promise.all([
+    templateRes.text(),
+    dataAsset.response.text()
+  ]);
+  const lessonData = JSON.parse(lessonDataRaw);
+  const nextDataMatch = /(<script id="__NEXT_DATA__" type="application\/json">)([\s\S]*?)(<\/script>)/.exec(templateHtml);
+  if (!nextDataMatch) return null;
+
+  const nextData = JSON.parse(nextDataMatch[2]);
+  nextData.props = { ...(nextData.props || {}), pageProps: lessonData.pageProps || {} };
+  nextData.query = { lessonSlug: slug };
+  nextData.locale = locale || "vi";
+
+  const injected = templateHtml.replace(
+    nextDataMatch[0],
+    `${nextDataMatch[1]}${JSON.stringify(nextData)}${nextDataMatch[3]}`
+  );
+  const rewritten = rewriteBody(injected);
+  const bodyBytes = new TextEncoder().encode(rewritten);
+  return new Response(request.method === "HEAD" ? null : bodyBytes, {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": String(bodyBytes.byteLength),
+      "cache-control": MUTABLE_CACHE
+    }
+  });
+}
+
+async function handleApi(request, url, assetReader) {
+  const method = request.method ?? "GET";
+  if (BLOCKED_BILLING_API_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(prefix + "/"))) {
+    const body = JSON.stringify({ data: [] });
+    return new Response(method === "HEAD" ? null : body, {
+      status: 200,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": MUTABLE_CACHE,
+        "access-control-allow-origin": "*"
+      }
+    });
+  }
+
+  const nodeRes = await invokeNodeHandler(request, url, assetReader);
+  if (nodeRes) return nodeRes;
+
+  const manifestEntry = resolveApiFixture(apiManifest, method, url.pathname, url.search);
+  let targetRel = null;
+  let targetStatus = 200;
+
+  if (manifestEntry) {
+    targetRel = `api/${manifestEntry.relFile}`;
+    targetStatus = manifestEntry.status;
+  } else {
+    const relative = decodeURIComponent(url.pathname.replace(/^\/api\/?/, "")).replace(/\/+$/, "");
+    if (relative) {
+      for (const candidate of [`api/${relative}.json`, `api/${relative}/index.json`]) {
+        if (await assetReader.existsPublic(candidate)) {
+          targetRel = candidate;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!targetRel) {
+    return new Response(JSON.stringify({ error: "endpoint not captured" }), {
+      status: 404,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "access-control-allow-origin": "*"
+      }
+    });
+  }
+
+  const raw = await assetReader.readPublicText(targetRel);
+  if (raw === null) {
+    return new Response(JSON.stringify({ error: "endpoint not captured" }), {
+      status: 404,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "access-control-allow-origin": "*"
+      }
+    });
+  }
+
+  const rewritten = rewriteBody(raw);
+  const bytes = new TextEncoder().encode(rewritten);
+  return new Response(method === "HEAD" ? null : bytes, {
+    status: targetStatus,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": String(bytes.byteLength),
+      "cache-control": MUTABLE_CACHE,
+      "access-control-allow-origin": "*"
+    }
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      syncEnv(env);
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "access-control-allow-origin": request.headers.get("origin") || "*",
+            "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
+            "access-control-allow-headers": request.headers.get("access-control-request-headers") || "Content-Type, Authorization, X-User-Timezone",
+            "access-control-allow-private-network": "true",
+            "access-control-allow-credentials": "true"
+          }
+        });
+      }
+
+      const url = new URL(request.url);
+      const assetReader = createAssetReader(env, url.origin);
+
+      if (BLOCKED_BILLING_DATA_RE.test(url.pathname)) {
+        return new Response(JSON.stringify({ pageProps: { __N_REDIRECT: "/", __N_REDIRECT_STATUS: 307 }, __N_SSP: true }), {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": MUTABLE_CACHE
+          }
+        });
+      }
+      if (BLOCKED_BILLING_PAGE_RE.test(url.pathname)) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: "/",
+            "cache-control": MUTABLE_CACHE
+          }
+        });
+      }
+
+      const shadowingDataMatch = SHADOWING_DATA_RE.exec(url.pathname);
+      if (shadowingDataMatch) {
+        const loc = shadowingDataMatch[1] ? `/${shadowingDataMatch[1]}` : "";
+        const slug = shadowingDataMatch[2];
+        return new Response(
+          JSON.stringify({ pageProps: { __N_REDIRECT: `${loc}/lessons/dictation/${slug}`, __N_REDIRECT_STATUS: 307 }, __N_SSP: true }),
+          {
+            status: 200,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": MUTABLE_CACHE
+            }
+          }
+        );
+      }
+
+      const shadowingPageMatch = SHADOWING_PAGE_RE.exec(url.pathname);
+      if (shadowingPageMatch) {
+        const loc = shadowingPageMatch[1] ? `/${shadowingPageMatch[1]}` : "";
+        const slug = shadowingPageMatch[2];
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: `${loc}/lessons/dictation/${slug}`,
+            "cache-control": MUTABLE_CACHE
+          }
+        });
+      }
+
+      const dictationDataMatch = DICTATION_DATA_RE.exec(url.pathname);
+      if (dictationDataMatch) {
+        const exact = await resolveStaticAsset(env, url.origin, url.pathname, request.method);
+        if (exact) {
+          return sendAssetResponse(request, exact.response, exact.assetPath);
+        }
+        const fallback = await findLessonDataJsonAsset(assetReader, dictationDataMatch[1], dictationDataMatch[2], decodeURIComponent(dictationDataMatch[3]));
+        if (fallback) {
+          return sendAssetResponse(request, fallback.response, fallback.assetPath);
+        }
+      }
+
+      if (url.pathname === "/cdn-cgi/rum") {
+        return new Response(null, { status: 204 });
+      }
+      if (url.pathname === "/_next/image") {
+        const source = url.searchParams.get("url");
+        if (!source) {
+          return new Response(JSON.stringify({ error: "missing url" }), {
+            status: 400,
+            headers: { "content-type": "application/json" }
+          });
+        }
+        const target = await resolveStaticAsset(env, url.origin, source.startsWith("/") ? source : `/${source}`, request.method);
+        if (!target) {
+          return new Response(JSON.stringify({ error: "not mirrored", source }), {
+            status: 404,
+            headers: { "content-type": "application/json" }
+          });
+        }
+        return sendAssetResponse(request, target.response, target.assetPath, { rewrite: false });
+      }
+      if (url.pathname.startsWith("/api/")) {
+        return handleApi(request, url, assetReader);
+      }
+
+      const staticMatch = await resolveStaticAsset(env, url.origin, url.pathname, request.method);
+      if (staticMatch) {
+        return sendAssetResponse(request, staticMatch.response, staticMatch.assetPath);
+      }
+
+      const dictationPageMatch = DICTATION_PAGE_RE.exec(url.pathname);
+      if (dictationPageMatch) {
+        const dynamicPage = await sendDynamicDictationPage(request, assetReader, dictationPageMatch[1] || "vi", decodeURIComponent(dictationPageMatch[2]));
+        if (dynamicPage) return dynamicPage;
+      }
+
+      const profileSubMatch = PROFILE_SUB_PAGE_RE.exec(url.pathname);
+      if (profileSubMatch) {
+        const loc = profileSubMatch[1] || "vi";
+        const profileFallback =
+          (await resolveStaticAsset(env, url.origin, `/${loc}/profile`, request.method)) ||
+          (await resolveStaticAsset(env, url.origin, "/vi/profile", request.method)) ||
+          (await resolveStaticAsset(env, url.origin, "/profile", request.method));
+        if (profileFallback) {
+          return sendAssetResponse(request, profileFallback.response, profileFallback.assetPath);
+        }
+      }
+
+      const notFound = await assetReader.fetchAsset("404.html", request.method === "HEAD" ? "HEAD" : "GET");
+      if (notFound.ok) {
+        return sendAssetResponse(request, notFound, "404.html", { status: 404 });
+      }
+      return new Response("404", {
+        status: 404,
+        headers: { "content-type": "text/plain; charset=utf-8" }
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ error: String(err?.message ?? err) }), {
+        status: 500,
+        headers: { "content-type": "application/json; charset=utf-8" }
+      });
+    }
+  }
+};

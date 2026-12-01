@@ -360,7 +360,13 @@ function resolveSiteOrigin(req) {
   }
   const host = req.headers.host;
   if (typeof host === "string" && host) {
-    return `http://${host}`;
+    const protoHeader = req.headers["x-forwarded-proto"];
+    const proto = typeof protoHeader === "string" && protoHeader
+      ? protoHeader.split(",")[0].trim()
+      : /^(?:localhost|127\.0\.0\.1)(?::|$)/i.test(host)
+        ? "http"
+        : "https";
+    return `${proto}://${host}`;
   }
   return (process.env.SITE_URL || "http://127.0.0.1:4173").replace(/\/+$/, "");
 }
@@ -693,9 +699,11 @@ function formatPurchasedEntry(row) {
   };
 }
 
-async function loadShopCatalog(publicDir) {
-  const filePath = path.join(publicDir, "api", "shop", "items.2b02713429.json");
-  const raw = await fsp.readFile(filePath, "utf8");
+async function loadShopCatalog(publicDir, assetReader = null) {
+  const raw = assetReader?.readPublicText
+    ? await assetReader.readPublicText("api/shop/items.2b02713429.json")
+    : await fsp.readFile(path.join(publicDir, "api", "shop", "items.2b02713429.json"), "utf8");
+  if (!raw) return [];
   const parsed = JSON.parse(rewriteBody(raw));
   return Array.isArray(parsed?.data?.items) ? parsed.data.items : [];
 }
@@ -857,7 +865,7 @@ async function sendSignedInEmailResponse(req, res, accessToken, refreshToken, au
   );
 }
 
-export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
+export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, assetReader = null) {
   const method = req.method || "GET";
   const pathname = url.pathname;
 
@@ -1724,6 +1732,7 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
     pathname,
     dataDir,
     publicDir,
+    assetReader,
     helpers: {
       sendJson,
       requireAuth,
@@ -2363,7 +2372,7 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir) {
       sendJson(req, res, 400, { status: "error", message: "itemId is required", data: null });
       return true;
     }
-    const catalog = await loadShopCatalog(publicDir);
+    const catalog = await loadShopCatalog(publicDir, assetReader);
     const item = catalog.find((it) => it._id === itemId);
     if (!item) {
       sendJson(req, res, 404, { status: "error", message: "Item not found", data: null });

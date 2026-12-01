@@ -5,7 +5,14 @@ node_modules/
 .DS_Store
 Thumbs.db
 *.log
-linguahub/public/_next/data/
+linguahub/public/_next/data/*
+!linguahub/public/_next/data/5yvq-OgoPecVqxR6LR8-B/
+linguahub/public/_next/data/5yvq-OgoPecVqxR6LR8-B/*
+!linguahub/public/_next/data/5yvq-OgoPecVqxR6LR8-B/vi/
+linguahub/public/_next/data/5yvq-OgoPecVqxR6LR8-B/vi/*
+!linguahub/public/_next/data/5yvq-OgoPecVqxR6LR8-B/vi/lessons/
+linguahub/public/_next/data/5yvq-OgoPecVqxR6LR8-B/vi/lessons/*
+!linguahub/public/_next/data/5yvq-OgoPecVqxR6LR8-B/vi/lessons/dictation/
 linguahub/public/blog/
 linguahub/public/community-lessons/
 linguahub/public/stories/
