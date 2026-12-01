@@ -1,0 +1,104 @@
+# Lịch sử Tiến Độ Dự Án TuanDat English (Archive)
+
+Tài liệu lưu trữ chi tiết toàn bộ các hạng mục đã hoàn thành và danh sách file đã chỉnh sửa qua từng giai đoạn. Xem trạng thái hiện tại, quyết định kỹ thuật cốt lõi và kế hoạch tiếp theo tại [PROGRESS.md](../../PROGRESS.md).
+
+---
+
+## 1. Bộ nhận diện & Tài nguyên tĩnh (`TuanDat`)
+
+### Hình ảnh & Biểu tượng
+Thiết lập đồng bộ icon, favicon, logo và mascot chim cánh cụt cho `TuanDat`:
+- `public/assets/images/penguin-mascot.png` (mascot cho trang dictation & community)
+- `public/favicon.ico`, `public/favicon/96x96.png`
+- `public/assets/images/favicon/16x16.png`, `32x32.png`, `96x96.png`, `apple-touch-icon.png`, `favicon.ico`, `favicon.svg`, `logo.png`
+- `public/assets/images/logo.png`, `logo-header.png`, `logo-footer.png`
+- `public/assets/assets/logo.png`
+
+### Mã nguồn & JS chunks
+- [lib/rewrite.mjs](../../lib/rewrite.mjs):
+  - Thay thế SVG logo inline bằng `<svg><image href="/assets/images/favicon/logo.png" .../></svg>`.
+  - Dùng regex trong `rewriteBody` để gắn `?v=tuandat13` cho mọi thuộc tính `src="/_next/static/...js"` và `href="/_next/static/...css"`.
+- [public/_next/static/chunks/main-0f4aa6f53e4508ff.js](../../public/_next/static/chunks/main-0f4aa6f53e4508ff.js): Cập nhật `getDeploymentIdQueryOrEmptyString()` trả về `"?v=tuandat13"` để Next.js route loader tải các chunk kèm query string mới.
+- [public/_next/static/chunks/webpack-54d8d60c88d47f24.js](../../public/_next/static/chunks/webpack-54d8d60c88d47f24.js): Cập nhật `__webpack_require__.u` nối thêm `"?v=tuandat13"` cho mọi dynamic chunk.
+- [public/_next/static/chunks/pages/_app-19a95d9017bc66c2.js](../../public/_next/static/chunks/pages/_app-19a95d9017bc66c2.js): Cập nhật component logo `t.Z` sang ảnh `/assets/images/favicon/logo.png`.
+- [public/_next/static/chunks/pages/lessons/dictation/[lessonSlug]-95806c9eee963a67.js](../../public/_next/static/chunks/pages/lessons/dictation/%5BlessonSlug%5D-95806c9eee963a67.js): Thay `RiveAnimation` bằng `<img src="/assets/images/penguin-mascot.png" ...>`.
+- [public/_next/static/chunks/pages/community-8dbbfaf0fe11f4d4.js](../../public/_next/static/chunks/pages/community-8dbbfaf0fe11f4d4.js): Hiển thị mascot chim cánh cụt `<img src="/assets/images/penguin-mascot.png" alt="TuanDat" ...>`.
+
+## 2. Cấu hình Server & Cache
+
+- [server.mjs](../../server.mjs):
+  - `cachePolicy()` trả về `MUTABLE_CACHE` (`"no-cache"`) cho toàn bộ file để trình duyệt luôn kiểm tra bản mới.
+  - Khởi chạy server bằng `node server.mjs --port=4173` trong thư mục `tuandat-english`.
+
+## 3. Dọn giao diện phụ thuộc ngoài
+
+- **Banner tải app (`AppBanner`) & thanh chia sẻ nổi (`ShareBar`)**:
+  - [public/_next/static/chunks/7963-07d6ff3cd7352ba9.js](../../public/_next/static/chunks/7963-07d6ff3cd7352ba9.js): Vô hiệu hóa `AppBanner` và `ShareBar` (`()=>null`); xóa nút mạng xã hội trên header.
+  - [public/_next/static/chunks/8874-b7741a5847b900ff.js](../../public/_next/static/chunks/8874-b7741a5847b900ff.js): Vô hiệu hóa `AppBanner` và `ShareBar` (`()=>null`); xóa mục tải app và dãy icon mạng xã hội ở footer; đặt thương hiệu `TuanDat`.
+  - [public/_next/static/chunks/1594.980da426ab3ce945.js](../../public/_next/static/chunks/1594.980da426ab3ce945.js), [5220.875b4e60b4f9d9ea.js](../../public/_next/static/chunks/5220.875b4e60b4f9d9ea.js), [6197.4a604b8d99bc45fe.js](../../public/_next/static/chunks/6197.4a604b8d99bc45fe.js): Trả `null` cho banner/share bar.
+- **Các trang thành phần**:
+  - Ẩn khối tải app, liên kết mạng xã hội ngoài trên trang chủ, `about-us`, `community`, `authors`, `advisors`, `link`.
+  - Đồng bộ bộ lọc `stripExternalHtmlBlocks(text)` trong [lib/rewrite.mjs](../../lib/rewrite.mjs).
+
+## 4. Chế độ Miễn phí 100%
+
+- **Server & API ([server.mjs](../../server.mjs), [lib/rewrite.mjs](../../lib/rewrite.mjs), `public/api/*`)**:
+  - Chặn và redirect (`302` về `/`, và trả `__N_REDIRECT` cho `_next/data`) đối với `/pricing`, `/checkout`, `/activation`, `/affiliate` (kể cả prefix ngôn ngữ như `/vi/...`).
+  - Các API thanh toán/gói/giới thiệu (`/api/prices`, `/api/promo/active`, `/api/affiliate`, `/api/orders`, `/api/payment`, `/api/activation`) trả `{"data":[]}`.
+  - Chuẩn hóa `"is_pro":true` -> `"is_pro":false`, `"is_free":false` -> `"is_free":true` trong `lib/rewrite.mjs` và `public/api/lessons.*.json`.
+- **Frontend & Chunks**:
+  - Ép `isPremium` trong `AuthProvider` luôn là `true`, vô hiệu hóa `CheckoutModal`, `PremiumRequiredModal`, `ThankYouModal`, `EventPromoModal`, `GoogleAdsLoader`, `ProBadge`, `QuotaWidget`, vương miện Pro và các kiểm tra giới hạn Free/Pro.
+  - Hợp nhất hạn mức trong `getVocabularyLimits` và `Ub` (`10` bộ, `250` nhóm, `8e3` thẻ, `5e3` mục).
+
+## 5. Backend Supabase PostgreSQL & Xác thực Email
+
+- **Supabase PostgreSQL Schema & RLS (Project ref `kzbostitltwpeddpfhqo`)**:
+  - Khởi tạo 8 bảng (`public.profiles`, `public.public_profiles`, `public.usernames`, `public.vocabulary_reviews`, `public.vocabulary_decks`, `public.sentence_notes`, `public.purchased_items`, `public.notifications`), khóa ngoại kèm index, trigger `private.sync_public_profile()`, và bật RLS đầy đủ.
+- **Backend Auth & PostgreSQL ([lib/supabase.mjs](../../lib/supabase.mjs), [lib/auth-backend.mjs](../../lib/auth-backend.mjs), [server.mjs](../../server.mjs))**:
+  - Nạp biến môi trường từ `tuandat-english/.env` (`.env.example` làm mẫu).
+  - Hỗ trợ Supabase Auth Email OTP / Magic Link (`send-otp`, `verify-otp`, `verify-link` hỗ trợ `access_token` / `token_hash` / `pkce_...`, `session` / `me` kèm `refreshSessionCoalesced()`, `logout`) và đầy đủ API hồ sơ, ví kim cương, streak, cấp độ, tiến độ bài học, từ vựng, ghi chú câu, shop vật phẩm, nhiệm vụ và thông báo.
+- **Kiểm thử & Vá lỗi**:
+  - Vượt qua `node --check`, 16/16 test API xác thực, kiểm thử UI `/login`, `LoginModal`, end-to-end Email OTP với Gmail, và kiểm thử trình duyệt trên `/vi/shadowing`, `/vi/dictation`, `/vi/topics`, `/vi/community-lessons` (`0` lỗi console).
+
+## 6. Hoàn thiện Dự án Độc lập `tuandat-english` (`2026-11-15`)
+
+- Đổi tên thư mục dự án, `package.json`, `package-lock.json`, và thông điệp server sang `tuandat-english` (`TuanDat English`).
+- Gỡ bỏ các script và module đồng bộ/fallback bên ngoài; làm sạch toàn bộ dữ liệu tĩnh HTML, JS chunks, API JSON và tài liệu để dự án vận hành hoàn toàn độc lập.
+
+## 7. Gỡ bỏ quảng cáo Baolingo (`2026-11-15`)
+
+- [public/_next/static/chunks/pages/dashboard-2e4aff35c224b098.js](../../public/_next/static/chunks/pages/dashboard-2e4aff35c224b098.js): Gỡ `BaolingoCard`, dữ liệu Lottie kèm theo và khung `<div class="w-full lg+:w-[620px] lg+:flex-shrink-0">` trong `DashboardPage`.
+- [public/dashboard.html](../../public/dashboard.html), [public/vi/dashboard.html](../../public/vi/dashboard.html), [public/missions.html](../../public/missions.html), [public/vi/missions.html](../../public/vi/missions.html), [public/profile.html](../../public/profile.html), [public/vi/profile.html](../../public/vi/profile.html): Xóa khối HTML SSR quảng cáo `https://baolingo.app/` và chuỗi khóa dịch `baolingo` trong `__NEXT_DATA__`.
+- [lib/rewrite.mjs](../../lib/rewrite.mjs): Bổ sung lọc khối quảng cáo `https://baolingo.app/` trong `stripExternalHtmlBlocks()` và nâng cache-busting lên `?v=tuandat14` đồng bộ với [main-0f4aa6f53e4508ff.js](../../public/_next/static/chunks/main-0f4aa6f53e4508ff.js) và [webpack-54d8d60c88d47f24.js](../../public/_next/static/chunks/webpack-54d8d60c88d47f24.js).
+## 8. Gỡ nút Mua Streak Freeze & Huy hiệu Kim cương trên Header (`2026-11-30`)
+
+- [public/_next/static/chunks/pages/dashboard-2e4aff35c224b098.js](../../public/_next/static/chunks/pages/dashboard-2e4aff35c224b098.js) (`StreakHeader`), [public/_next/static/chunks/3480-3c37c1ac30021006.js](../../public/_next/static/chunks/3480-3c37c1ac30021006.js) (`StreakPopoverContent`), và `public/**/dashboard.html` SSR: Gỡ nút `MUA` / `Mua` khỏi khung `Streak freeze`.
+- [public/_next/static/chunks/7963-07d6ff3cd7352ba9.js](../../public/_next/static/chunks/7963-07d6ff3cd7352ba9.js) (`AppHeader`) và [public/_next/static/chunks/8874-b7741a5847b900ff.js](../../public/_next/static/chunks/8874-b7741a5847b900ff.js) (`Header` + menu user): Gỡ huy hiệu số kim cương (`💎`) khỏi thanh điều hướng.
+- [lib/rewrite.mjs](../../lib/rewrite.mjs), [main-0f4aa6f53e4508ff.js](../../public/_next/static/chunks/main-0f4aa6f53e4508ff.js), [webpack-54d8d60c88d47f24.js](../../public/_next/static/chunks/webpack-54d8d60c88d47f24.js): Nâng cache-busting lên `?v=tuandat15`.
+
+## 9. Nâng cấp Backend Trang chủ (`2026-11-30`)
+
+- **Migration Supabase `add_dashboard_activity_and_srs_tables` (project `kzbostitltwpeddpfhqo`)**:
+  - Tạo thêm 3 bảng với index và chính sách RLS theo JWT người dùng: `public.daily_activity`, `public.vocab_learning_progress`, `public.sentence_reviews`.
+- **XP, Level, Streak & Heatmap ([lib/dashboard-backend.mjs](../../lib/dashboard-backend.mjs), [lib/auth-backend.mjs](../../lib/auth-backend.mjs))**:
+  - Thêm `computeLevelMetrics()` và cập nhật `buildLevelState()` trả đầy đủ `xp_to_next_level`, `progress_pct`, `is_max`, `total_xp` khớp giao diện dashboard; chuẩn hóa `GET /api/level/milestones` và `GET /api/streak/milestones` theo format `{ milestones: [...], status }` kèm `pending_milestone_count`.
+  - Cộng XP và ghi nhận `daily_activity` khi điểm danh (`+25 XP`), hoàn thành nhiệm vụ (`+50 XP`), nộp câu (`+10 XP`), hoàn thành bài học (`+50 XP`), ôn từ vựng (`+10 XP`) và heartbeat thời gian học.
+  - Nâng cấp `GET /api/streak/calendar` trả `days[]` 90 ngày từ `daily_activity` kết hợp `checkin_dates`.
+- **Ôn tập nhanh & Nhiệm vụ ngày tự động**:
+  - Hỗ trợ giải mã JWT payload từ `handleProtect` qua `decodeProtectedPayload()` cho `POST /api/sentences/submit`, `/api/sentences/submit-shadowing`, `/api/lessons/complete`, `/api/sentences/review/submit*`; lưu câu sai vào `sentence_reviews` và tự động đánh dấu hoàn thành nhiệm vụ ngày tương ứng.
+  - Triển khai SRS SM-2 cho từ vựng (`/api/learning-vocabulary/stats`, `/enc/due`, `/cards/due` có trường `count`, `/submit`, `/session/start|current|history`, `/card/:id`, `/deck/:id`, `/cards/remove`, `/cards/reset`) và đồng bộ từ vựng đã lưu từ `/api/user/vocabulary-review`.
+- **Bảng xếp hạng thật trên Supabase**:
+  - Triển khai `GET /api/leaderboard/home` (`weekly`/`monthly`, `active_time`/`diamonds_earned`) và `GET /api/leaderboard/monthly` tổng hợp trực tiếp từ `daily_activity` và `public_profiles` kèm `user_rank`, `user_total`.
+- **Kiểm thử & Dọn dẹp**:
+  - Đạt `node --check`, `npm run verify` (`6301` route, `app 289/289`) và test unit + HTTP thực tế trên server cục bộ; dọn sạch file tạm sau khi chạy.
+- **Bổ sung trang đích từ trang chủ & bài học nổi bật (`2026-11-30`)**:
+  - Đồng bộ lại thư mục `_next/data` và `548` tệp media trong `public/assets/assets/` cho worktree.
+  - [lib/dashboard-backend.mjs](../../lib/dashboard-backend.mjs): `GET /api/lessons/daily` chỉ trả các bài học có sẵn dữ liệu `_next/data` (10 bài: 4 YouTube + 6 audio); `GET /api/missions/feed` lấy hoạt động học viên thật từ `daily_activity` + `public_profiles`; bổ sung `GET /api/friends/status/*`.
+  - [lib/auth-backend.mjs](../../lib/auth-backend.mjs): Cập nhật `POST /api/missions/*/submit` hỗ trợ `multipart/form-data` cho shadowing, cộng `+15 XP` và ghi `daily_activity`.
+  - [server.mjs](../../server.mjs): Bổ sung SSR fallback động cho `/lessons/dictation/[slug]`, redirect `/lessons/shadowing/[slug]` sang dictation, fallback `_next/data` đa ngôn ngữ và fallback `/profile/[id]`.
+  - Seed `12` học viên mẫu và dữ liệu học tập/ôn tập cho `Datcline3` trên Supabase; kiểm tra 10/10 bài học nổi bật và toàn bộ trang đích (`/vi/dashboard`, `/vi/missions`, `/vi/review`, `/vi/vocabulary/review`, `/vi/leaderboard`, `/vi/profile/minhanh_ielts`, `/vi/topics`, `/vi/dictation`, `/vi/shadowing`) trả `HTTP 200`.
+
+## Giai đoạn 2026-12-01 — Đổi tên dự án sang LinguaHub
+- Đổi tên thư mục dự án từ `tuandat-english` sang `linguahub`, cập nhật `.gitignore`, `README.md`, `package.json`, `server.mjs`, `lib/auth-backend.mjs`, `lib/rewrite.mjs` (`?v=linguahub1`).
+- Tạo bộ logo/favicon mới (chữ `L` trắng trên nền xanh dương `#1D63ED` bo góc) cho toàn bộ kích thước PNG (`16`, `32`, `96`, `160`, `180`, `512`), `favicon.ico` và `favicon.svg`.
+- Thay thế đồng bộ thương hiệu `TuanDat` -> `LinguaHub` trên toàn bộ `.html`, `.json`, `.js` trong `public/` và xác minh bằng `npm run verify`.

@@ -1,0 +1,144 @@
+{
+  "base": "http://127.0.0.1:4173",
+  "total": 6301,
+  "byGroup": {
+    "static": {
+      "total": 680,
+      "ok": 664,
+      "failed": 16,
+      "bytes": 316392455
+    },
+    "app": {
+      "total": 289,
+      "ok": 289,
+      "failed": 0,
+      "bytes": 38875213
+    },
+    "sitemap": {
+      "total": 3910,
+      "ok": 3910,
+      "failed": 0,
+      "bytes": 1220529370
+    },
+    "blog": {
+      "total": 1422,
+      "ok": 1422,
+      "failed": 0,
+      "bytes": 36797634
+    }
+  },
+  "failures": [
+    {
+      "url": "/el/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/es/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/de/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/id/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/ar/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/ja/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/ko/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/ms/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/pt/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/ru/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/vi/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/zh-CN/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/tr/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/zh-TW/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/uk/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "url": "/th/404",
+      "group": "static",
+      "status": 404,
+      "bytes": 48372,
+      "type": "text/html; charset=utf-8"
+    }
+  ]
+}
