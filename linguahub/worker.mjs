@@ -3,6 +3,11 @@ import { contentTypeFor, isTextContentType } from "./lib/mime.mjs";
 import { rewriteBody } from "./lib/rewrite.mjs";
 import { resolveApiFixture } from "./lib/api-fixtures.mjs";
 import { handleAuthAndUserApi } from "./lib/auth-backend.mjs";
+import {
+  buildDynamicDictationLessonData,
+  buildDynamicTopicData,
+  resolveCommunityLessonRedirectSlug
+} from "./lib/listening-backend.mjs";
 
 const MUTABLE_CACHE = "no-cache";
 const BUILD_ID = "5yvq-OgoPecVqxR6LR8-B";
@@ -13,6 +18,9 @@ const SHADOWING_DATA_RE = /^\/_next\/data\/[^/]+\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?l
 const SHADOWING_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/shadowing\/([^/]+)\/?$/i;
 const DICTATION_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/dictation\/([^/]+)\.json$/i;
 const DICTATION_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/dictation\/([^/]+)\/?$/i;
+const TOPIC_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?topics\/([^/]+)\.json$/i;
+const TOPIC_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?topics\/([^/]+)\/?$/i;
+const COMMUNITY_LESSON_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?community-lessons\/([^/]+)(?:\/(edit))?\/?$/i;
 const PROFILE_SUB_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?profile\/[^/]+\/?$/i;
 const FALLBACK_LOCALE_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:ar|de|el|es|id|ja|ko|ms|pt|ru|th|tr|uk|zh-CN|zh-TW)\/(.+)$/i;
 const FALLBACK_LOCALE_PAGE_RE = /^\/(?:ar|de|el|es|id|ja|ko|ms|pt|ru|th|tr|uk|zh-CN|zh-TW)(?:\/(.*))?$/i;
@@ -201,21 +209,54 @@ async function findLessonDataJsonAsset(assetReader, buildId, locale, slug) {
 
 async function sendDynamicDictationPage(request, assetReader, locale, slug) {
   const dataAsset = await findLessonDataJsonAsset(assetReader, BUILD_ID, locale, slug);
-  if (!dataAsset) return null;
+  let lessonData = null;
+  if (dataAsset) {
+    lessonData = JSON.parse(await dataAsset.response.text());
+  } else {
+    lessonData = await buildDynamicDictationLessonData(slug, locale || "vi", { assetReader });
+  }
+  if (!lessonData) return null;
   const templateRes = await assetReader.fetchAsset("vi/lessons/dictation/movie-short-clip.html", "GET");
   if (!templateRes.ok) return null;
 
-  const [templateHtml, lessonDataRaw] = await Promise.all([
-    templateRes.text(),
-    dataAsset.response.text()
-  ]);
-  const lessonData = JSON.parse(lessonDataRaw);
+  const templateHtml = await templateRes.text();
   const nextDataMatch = /(<script id="__NEXT_DATA__" type="application\/json">)([\s\S]*?)(<\/script>)/.exec(templateHtml);
   if (!nextDataMatch) return null;
 
   const nextData = JSON.parse(nextDataMatch[2]);
   nextData.props = { ...(nextData.props || {}), pageProps: lessonData.pageProps || {} };
   nextData.query = { lessonSlug: slug };
+  nextData.locale = locale || "vi";
+
+  const injected = templateHtml.replace(
+    nextDataMatch[0],
+    `${nextDataMatch[1]}${JSON.stringify(nextData)}${nextDataMatch[3]}`
+  );
+  const rewritten = rewriteBody(injected);
+  const bodyBytes = new TextEncoder().encode(rewritten);
+  return new Response(request.method === "HEAD" ? null : bodyBytes, {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": String(bodyBytes.byteLength),
+      "cache-control": MUTABLE_CACHE
+    }
+  });
+}
+
+async function sendDynamicTopicPage(request, assetReader, locale, slug) {
+  const topicData = await buildDynamicTopicData(slug, locale || "vi", { assetReader });
+  if (!topicData) return null;
+  const templateRes = await assetReader.fetchAsset("vi/topics/movie-short-clip.html", "GET");
+  if (!templateRes.ok) return null;
+
+  const templateHtml = await templateRes.text();
+  const nextDataMatch = /(<script id="__NEXT_DATA__" type="application\/json">)([\s\S]*?)(<\/script>)/.exec(templateHtml);
+  if (!nextDataMatch) return null;
+
+  const nextData = JSON.parse(nextDataMatch[2]);
+  nextData.props = { ...(nextData.props || {}), pageProps: topicData.pageProps || {} };
+  nextData.query = { slug };
   nextData.locale = locale || "vi";
 
   const injected = templateHtml.replace(
@@ -378,9 +419,43 @@ export default {
         if (exact) {
           return sendAssetResponse(request, exact.response, exact.assetPath);
         }
-        const fallback = await findLessonDataJsonAsset(assetReader, dictationDataMatch[1], dictationDataMatch[2], decodeURIComponent(dictationDataMatch[3]));
+        const slug = decodeURIComponent(dictationDataMatch[3]);
+        const fallback = await findLessonDataJsonAsset(assetReader, dictationDataMatch[1], dictationDataMatch[2], slug);
         if (fallback) {
           return sendAssetResponse(request, fallback.response, fallback.assetPath);
+        }
+        const dynamicData = await buildDynamicDictationLessonData(slug, dictationDataMatch[2] || "vi", { assetReader });
+        if (dynamicData) {
+          const bodyBytes = new TextEncoder().encode(JSON.stringify(dynamicData));
+          return new Response(request.method === "HEAD" ? null : bodyBytes, {
+            status: 200,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "content-length": String(bodyBytes.byteLength),
+              "cache-control": MUTABLE_CACHE
+            }
+          });
+        }
+      }
+
+      const topicDataMatch = TOPIC_DATA_RE.exec(url.pathname);
+      if (topicDataMatch) {
+        const exact = await resolveStaticAsset(env, url.origin, url.pathname, request.method);
+        if (exact) {
+          return sendAssetResponse(request, exact.response, exact.assetPath);
+        }
+        const slug = decodeURIComponent(topicDataMatch[3]);
+        const dynamicTopic = await buildDynamicTopicData(slug, topicDataMatch[2] || "vi", { assetReader });
+        if (dynamicTopic) {
+          const bodyBytes = new TextEncoder().encode(JSON.stringify(dynamicTopic));
+          return new Response(request.method === "HEAD" ? null : bodyBytes, {
+            status: 200,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "content-length": String(bodyBytes.byteLength),
+              "cache-control": MUTABLE_CACHE
+            }
+          });
         }
       }
 
@@ -441,6 +516,36 @@ export default {
       if (dictationPageMatch) {
         const dynamicPage = await sendDynamicDictationPage(request, assetReader, dictationPageMatch[1] || "vi", decodeURIComponent(dictationPageMatch[2]));
         if (dynamicPage) return dynamicPage;
+      }
+
+      const topicPageMatch = TOPIC_PAGE_RE.exec(url.pathname);
+      if (topicPageMatch) {
+        const dynamicTopicPage = await sendDynamicTopicPage(request, assetReader, topicPageMatch[1] || "vi", decodeURIComponent(topicPageMatch[2]));
+        if (dynamicTopicPage) return dynamicTopicPage;
+      }
+
+      const commLessonMatch = COMMUNITY_LESSON_PAGE_RE.exec(url.pathname);
+      if (commLessonMatch && !["channels", "tags"].includes(commLessonMatch[2].toLowerCase())) {
+        const loc = commLessonMatch[1] ? `/${commLessonMatch[1]}` : "/vi";
+        if (commLessonMatch[3]) {
+          const fallbackComm =
+            (await resolveStaticAsset(env, url.origin, `${loc}/community-lessons`, request.method)) ||
+            (await resolveStaticAsset(env, url.origin, "/vi/community-lessons", request.method));
+          if (fallbackComm) {
+            return sendAssetResponse(request, fallbackComm.response, fallbackComm.assetPath);
+          }
+        } else {
+          const targetSlug = await resolveCommunityLessonRedirectSlug(decodeURIComponent(commLessonMatch[2]), { assetReader });
+          if (targetSlug) {
+            return new Response(null, {
+              status: 302,
+              headers: {
+                Location: `${loc}/lessons/dictation/${targetSlug}`,
+                "cache-control": MUTABLE_CACHE
+              }
+            });
+          }
+        }
       }
 
       const profileSubMatch = PROFILE_SUB_PAGE_RE.exec(url.pathname);

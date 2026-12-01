@@ -13,6 +13,7 @@ import {
   handleDashboardApi,
   recordDailyActivity
 } from "./dashboard-backend.mjs";
+import { handleListeningApi } from "./listening-backend.mjs";
 
 const DEFAULT_AVATAR = "/assets/images/favicon/logo.png";
 const DAILY_CHECKIN_REWARD = 50;
@@ -2286,20 +2287,6 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
     return true;
   }
 
-  if (pathname === "/api/community-lessons/quota" && method === "GET") {
-    sendJson(req, res, 200, {
-      status: "success",
-      message: "OK",
-      data: {
-        used: 0,
-        limit: 999,
-        remaining: 999,
-        resets_at: new Date(Date.now() + 86400000).toISOString()
-      }
-    });
-    return true;
-  }
-
   if (pathname === "/api/community-stats/my-stats" && method === "GET") {
     sendJson(req, res, 200, {
       status: "success",
@@ -2490,6 +2477,25 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
     sendJson(req, res, 200, { status: "success", message: "Updated", data: { itemId, isActive: nextActive } }, cookieHeaders(resolved));
     return true;
   }
+
+  const listeningHandled = await handleListeningApi(req, res, url, {
+    req,
+    res,
+    url,
+    method,
+    pathname,
+    dataDir,
+    publicDir,
+    assetReader,
+    helpers: {
+      sendJson,
+      requireAuth,
+      resolveSession,
+      parseJsonBody,
+      cookieHeaders
+    }
+  });
+  if (listeningHandled) return true;
 
   return false;
 }

@@ -7,6 +7,11 @@ import { rewriteBody } from "./lib/rewrite.mjs";
 import { loadApiManifest, resolveApiFallbackPath, resolveApiFixture } from "./lib/api-fixtures.mjs";
 import { handleAuthAndUserApi } from "./lib/auth-backend.mjs";
 import { loadEnv } from "./lib/supabase.mjs";
+import {
+  buildDynamicDictationLessonData,
+  buildDynamicTopicData,
+  resolveCommunityLessonRedirectSlug
+} from "./lib/listening-backend.mjs";
 
 const ROOT = process.cwd();
 loadEnv(ROOT);
@@ -102,6 +107,9 @@ const SHADOWING_DATA_RE = /^\/_next\/data\/[^/]+\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?l
 const SHADOWING_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/shadowing\/([^/]+)\/?$/i;
 const DICTATION_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/dictation\/([^/]+)\.json$/i;
 const DICTATION_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/dictation\/([^/]+)\/?$/i;
+const TOPIC_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?topics\/([^/]+)\.json$/i;
+const TOPIC_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?topics\/([^/]+)\/?$/i;
+const COMMUNITY_LESSON_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?community-lessons\/([^/]+)(?:\/(edit))?\/?$/i;
 const PROFILE_SUB_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?profile\/[^/]+\/?$/i;
 const BLOCKED_BILLING_API_PREFIXES = [
   "/api/prices",
@@ -124,21 +132,56 @@ function findLessonDataJson(buildId, locale, slug) {
 async function sendDynamicDictationPage(req, res, locale, slug) {
   const buildId = "5yvq-OgoPecVqxR6LR8-B";
   const dataFile = findLessonDataJson(buildId, locale, slug);
-  if (!dataFile) return false;
+  let lessonData = null;
+  if (dataFile) {
+    lessonData = JSON.parse(await fsp.readFile(dataFile, "utf8"));
+  } else {
+    lessonData = await buildDynamicDictationLessonData(slug, locale || "vi", { publicDir: PUBLIC });
+  }
+  if (!lessonData) return false;
   const templateFile = safeJoin(PUBLIC, path.join("vi", "lessons", "dictation", "movie-short-clip.html"));
   if (!templateFile || !isFile(templateFile)) return false;
 
-  const [templateHtml, lessonDataRaw] = await Promise.all([
-    fsp.readFile(templateFile, "utf8"),
-    fsp.readFile(dataFile, "utf8")
-  ]);
-  const lessonData = JSON.parse(lessonDataRaw);
+  const templateHtml = await fsp.readFile(templateFile, "utf8");
   const nextDataMatch = /(<script id="__NEXT_DATA__" type="application\/json">)([\s\S]*?)(<\/script>)/.exec(templateHtml);
   if (!nextDataMatch) return false;
 
   const nextData = JSON.parse(nextDataMatch[2]);
   nextData.props = { ...(nextData.props || {}), pageProps: lessonData.pageProps || {} };
   nextData.query = { lessonSlug: slug };
+  nextData.locale = locale || "vi";
+
+  const injected = templateHtml.replace(
+    nextDataMatch[0],
+    `${nextDataMatch[1]}${JSON.stringify(nextData)}${nextDataMatch[3]}`
+  );
+  const payload = Buffer.from(rewriteBody(injected), "utf8");
+  res.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "content-length": payload.length,
+    "cache-control": MUTABLE_CACHE
+  });
+  if (req.method === "HEAD") {
+    res.end();
+    return true;
+  }
+  res.end(payload);
+  return true;
+}
+
+async function sendDynamicTopicPage(req, res, locale, slug) {
+  const topicData = await buildDynamicTopicData(slug, locale || "vi", { publicDir: PUBLIC });
+  if (!topicData) return false;
+  const templateFile = safeJoin(PUBLIC, path.join("vi", "topics", "movie-short-clip.html"));
+  if (!templateFile || !isFile(templateFile)) return false;
+
+  const templateHtml = await fsp.readFile(templateFile, "utf8");
+  const nextDataMatch = /(<script id="__NEXT_DATA__" type="application\/json">)([\s\S]*?)(<\/script>)/.exec(templateHtml);
+  if (!nextDataMatch) return false;
+
+  const nextData = JSON.parse(nextDataMatch[2]);
+  nextData.props = { ...(nextData.props || {}), pageProps: topicData.pageProps || {} };
+  nextData.query = { slug };
   nextData.locale = locale || "vi";
 
   const injected = templateHtml.replace(
@@ -263,9 +306,37 @@ const server = http.createServer(async (req, res) => {
 
     const dictationDataMatch = DICTATION_DATA_RE.exec(url.pathname);
     if (dictationDataMatch && !resolveStatic(url.pathname)) {
-      const fallbackData = findLessonDataJson(dictationDataMatch[1], dictationDataMatch[2], decodeURIComponent(dictationDataMatch[3]));
+      const slug = decodeURIComponent(dictationDataMatch[3]);
+      const fallbackData = findLessonDataJson(dictationDataMatch[1], dictationDataMatch[2], slug);
       if (fallbackData) {
         await sendFile(req, res, fallbackData);
+        return;
+      }
+      const dynamicData = await buildDynamicDictationLessonData(slug, dictationDataMatch[2] || "vi", { publicDir: PUBLIC });
+      if (dynamicData) {
+        const payload = Buffer.from(JSON.stringify(dynamicData), "utf8");
+        res.writeHead(200, {
+          "content-type": "application/json; charset=utf-8",
+          "content-length": payload.length,
+          "cache-control": MUTABLE_CACHE
+        });
+        res.end(payload);
+        return;
+      }
+    }
+
+    const topicDataMatch = TOPIC_DATA_RE.exec(url.pathname);
+    if (topicDataMatch && !resolveStatic(url.pathname)) {
+      const slug = decodeURIComponent(topicDataMatch[3]);
+      const dynamicTopic = await buildDynamicTopicData(slug, topicDataMatch[2] || "vi", { publicDir: PUBLIC });
+      if (dynamicTopic) {
+        const payload = Buffer.from(JSON.stringify(dynamicTopic), "utf8");
+        res.writeHead(200, {
+          "content-type": "application/json; charset=utf-8",
+          "content-length": payload.length,
+          "cache-control": MUTABLE_CACHE
+        });
+        res.end(payload);
         return;
       }
     }
@@ -294,6 +365,31 @@ const server = http.createServer(async (req, res) => {
     if (dictationPageMatch) {
       const served = await sendDynamicDictationPage(req, res, dictationPageMatch[1] || "vi", decodeURIComponent(dictationPageMatch[2]));
       if (served) return;
+    }
+
+    const topicPageMatch = TOPIC_PAGE_RE.exec(url.pathname);
+    if (topicPageMatch) {
+      const served = await sendDynamicTopicPage(req, res, topicPageMatch[1] || "vi", decodeURIComponent(topicPageMatch[2]));
+      if (served) return;
+    }
+
+    const commLessonMatch = COMMUNITY_LESSON_PAGE_RE.exec(url.pathname);
+    if (commLessonMatch && !["channels", "tags"].includes(commLessonMatch[2].toLowerCase())) {
+      const loc = commLessonMatch[1] ? `/${commLessonMatch[1]}` : "/vi";
+      if (commLessonMatch[3]) {
+        const fallbackComm = resolveStatic(`${loc}/community-lessons`) || resolveStatic("/vi/community-lessons");
+        if (fallbackComm) {
+          await sendFile(req, res, fallbackComm);
+          return;
+        }
+      } else {
+        const targetSlug = await resolveCommunityLessonRedirectSlug(decodeURIComponent(commLessonMatch[2]), { publicDir: PUBLIC });
+        if (targetSlug) {
+          res.writeHead(302, { Location: `${loc}/lessons/dictation/${targetSlug}`, "cache-control": MUTABLE_CACHE });
+          res.end();
+          return;
+        }
+      }
     }
 
     const profileSubMatch = PROFILE_SUB_PAGE_RE.exec(url.pathname);

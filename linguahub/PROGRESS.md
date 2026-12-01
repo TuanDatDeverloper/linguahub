@@ -34,10 +34,11 @@ Cập nhật lần cuối: `2026-12-01` | Lịch sử chi tiết các hạng m�
   - Gỡ nút `MUA` (`Streak freeze`) trên Dashboard (`StreakHeader` + `dashboard.html` SSR) và `StreakPopoverContent`, gỡ huy hiệu kim cương trên `AppHeader` và `Header`.
   - Đổi tên dự án sang `linguahub` (`LinguaHub`), cập nhật đồng bộ logo/favicon chữ `L` nền xanh dương, metadata, JS chunks, JSON/HTML và nâng cache-busting lên `?v=linguahub1`.
   - Cập nhật backend trang chủ ([lib/dashboard-backend.mjs](./lib/dashboard-backend.mjs), [lib/auth-backend.mjs](./lib/auth-backend.mjs), [server.mjs](./server.mjs)) và migration `add_dashboard_activity_and_srs_tables`; đồng bộ `GET /api/lessons/daily` theo dữ liệu bài học thực có, bổ sung `GET /api/missions/feed`, `POST /api/missions/*/submit` (kèm FormData shadowing), `GET /api/friends/status/*` và fallback SSR/`_next/data` cho `/lessons/dictation/[slug]`, `/lessons/shadowing/[slug]`, `/profile/[id]`; seed 12 học viên mẫu + dữ liệu hoạt động/ôn tập cho `Datcline3` và xác minh 10/10 bài học nổi bật + toàn bộ trang đích trả `HTTP 200`.
+  - Xây dựng full backend trang Luyện nghe (`/vi/dictation`) và toàn bộ trang đích ([lib/listening-backend.mjs](./lib/listening-backend.mjs), [lib/auth-backend.mjs](./lib/auth-backend.mjs), [server.mjs](./server.mjs), [worker.mjs](./worker.mjs)) + migration `add_listening_community_and_comments_tables` (`community_lessons`, `community_lesson_sentences`, `lesson_comments`, RPC `increment_community_lesson_view`): hỗ trợ tạo bài YouTube thật (`POST /api/community-lessons/from-youtube`, CRUD `/mine`, `/transcript`, `/view`, `/shorts`, `/tags/:slug/lessons`), `GET /api/lessons` động theo chủ đề, bình luận (`/api/lessons/:id/comments`), tra từ điển (`/api/dictionary/*`), và render động 25/25 trang `/topics/[slug]` + 196/196 bài `/lessons/dictation/[slug]` mã hóa AES-GCM chuẩn.
 
 ## 3. Lỗi tồn đọng & Tác vụ đang làm dở
 
-- **Giới hạn hệ thống đã biết**: Chat riêng nhiều người dùng trả dữ liệu mặc định; một số query bài học theo bộ lọc chưa có dữ liệu mẫu (như `/api/lessons?...&topic_slug=movie-short-clip`) trả `404`; audio/video YouTube phụ thuộc bên thứ ba.
+- **Giới hạn hệ thống đã biết**: Chat riêng nhiều người dùng trả dữ liệu mặc định; audio/video YouTube phụ thuộc bên thứ ba.
 
 ## 4. Kế hoạch các bước tiếp theo
 
