@@ -7,7 +7,8 @@ Cập nhật lần cuối: `2026-12-01` | Lịch sử chi tiết các hạng m�
 - **Thương hiệu & tài nguyên tĩnh**: Sử dụng đồng bộ nhận diện `LinguaHub` với logo chữ `L` trắng trên nền xanh dương bo góc (`/assets/images/favicon/logo.png`, `/assets/images/favicon/favicon.svg`).
 - **Cache-busting & Rewrite SSR**:
   - `server.mjs` trả `Cache-Control: no-cache` (`MUTABLE_CACHE`) cho mọi file, khởi chạy qua `node server.mjs --port=4173`.
-  - Không sửa tên file JS trong `_buildManifest.js`; dùng regex trong `rewriteBody()` ([lib/rewrite.mjs](./lib/rewrite.mjs)) cùng `main-0f4aa6f53e4508ff.js` và `webpack-54d8d60c88d47f24.js` để gắn đồng bộ `?v=linguahub1` cho asset `/_next/static/*`.
+  - Không sửa tên file JS trong `_buildManifest.js`; dùng regex trong `rewriteBody()` ([lib/rewrite.mjs](./lib/rewrite.mjs)) cùng `main-0f4aa6f53e4508ff.js` và `webpack-54d8d60c88d47f24.js` để gắn đồng bộ `?v=linguahub2` cho asset `/_next/static/*`.
+  - Gỡ khóa `hostname` (`255:0` -> `0:0`) trong hàm `mix()` của module `58102` ([_app-19a95d9017bc66c2.js](./public/_next/static/chunks/pages/_app-19a95d9017bc66c2.js)) để giải mã `pageProps.payload` của bài học và truyện hoạt động trên mọi domain.
 - **Chính sách miễn phí 100%**:
   - Chặn/redirect `302` về `/` (kèm `__N_REDIRECT` cho `_next/data`) các route `/pricing`, `/checkout`, `/activation`, `/affiliate`; API thanh toán/gói/khuyến mãi trả `{"data":[]}`.
   - Ép `isPremium = true` ở `AuthProvider`, chuẩn hóa `"is_pro":false`, `"is_free":true` trong API/SSR; vô hiệu hóa `ProBadge`, `QuotaWidget`, `AppBanner`, `ShareBar`, `BaolingoCard` và các modal thanh toán/quảng cáo qua chunk + `stripExternalHtmlBlocks()`.
@@ -21,7 +22,7 @@ Cập nhật lần cuối: `2026-12-01` | Lịch sử chi tiết các hạng m�
 
 ## 2. Tính năng đã chạy ổn định
 
-- **Server & Rewrite**: Phục vụ tĩnh, dữ liệu API nội bộ, rewrite SSR/API, điều hướng miễn phí và cache-busting `?v=linguahub1`.
+- **Server & Rewrite**: Phục vụ tĩnh, dữ liệu API nội bộ, rewrite SSR/API, điều hướng miễn phí và cache-busting `?v=linguahub2`.
 - **Triển khai Cloudflare Workers & Auto-Deploy GitHub**: Đã đưa ứng dụng lên `https://linguahub.dat5w7w7.workers.dev` qua `worker.mjs` + `wrangler.jsonc` (`nodejs_compat`, Static Assets binding `ASSETS`, secrets Supabase cấu hình trên Worker), đồng bộ auto-deploy mỗi khi push lên `main` qua `.github/workflows/deploy-cloudflare.yml`. Đã track và deploy full 4.445 file dữ liệu/media (`vi`, `en`, toàn bộ `assets/assets`, `assets/blog`, `_next/data/vi`, `_next/data/en`, `blog`, `stories`, `community-lessons`), đồng thời giữ fallback sang `en`/`vi` trong `worker.mjs` cho 15 ngôn ngữ phụ.
 - **Giao diện sạch & Miễn phí toàn bộ**: Nhận diện `LinguaHub`, mở khóa toàn bộ bài học dictation, shadowing, truyện chêm, từ vựng, mini-game, đề thi IELTS/TOEIC và tạo bài học YouTube; đã gỡ hoàn toàn banner quảng cáo `Baolingo`.
 - **Auth & Backend Supabase**: Đăng nhập/đăng ký qua Email OTP & Magic Link, duy trì/làm mới phiên tự động qua Axios interceptor + cookie phiên (`access_token`, `refresh_token`, chống race condition khi làm mới đồng thời); đầy đủ API hồ sơ, upload avatar/background, ví kim cương, streak, cấp độ & XP (`xp_to_next_level`, `progress_pct`), lịch hoạt động 90 ngày (`daily_activity`), ôn tập nhanh từ vựng (SM-2) & câu sai (`vocab_learning_progress`, `sentence_reviews`), nhiệm vụ ngày tự động hoàn thành khi học, bảng xếp hạng thật từ Supabase (`/api/leaderboard/home`, `/api/leaderboard/monthly`), ghi chú câu, shop vật phẩm và thông báo.

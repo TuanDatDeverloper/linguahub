@@ -13,10 +13,10 @@ const TEXT_REWRITES = [
   ["Google veya Apple", "Google"],
   ["Google чи Apple", "Google"],
   ["Google 或 Apple", "Google"],
-  ["/favicon.ico\"", "/favicon.ico?v=linguahub1\""],
-  ["/favicon/96x96.png\"", "/favicon/96x96.png?v=linguahub1\""],
-  ["/assets/images/favicon/favicon.svg\"", "/assets/images/favicon/favicon.svg?v=linguahub1\""],
-  ["/assets/images/favicon/logo.png\"", "/assets/images/favicon/logo.png?v=linguahub1\""]
+  ["/favicon.ico\"", "/favicon.ico?v=linguahub2\""],
+  ["/favicon/96x96.png\"", "/favicon/96x96.png?v=linguahub2\""],
+  ["/assets/images/favicon/favicon.svg\"", "/assets/images/favicon/favicon.svg?v=linguahub2\""],
+  ["/assets/images/favicon/logo.png\"", "/assets/images/favicon/logo.png?v=linguahub2\""]
 ];
 
 const NEW_LOGO_IMAGE_MARKUP =
@@ -145,7 +145,7 @@ export function rewriteBody(bodyText) {
     }
   }
   if (result.includes("/_next/static/")) {
-    result = result.replace(/(src|href)="(\/_next\/static\/[^"?]+\.(?:js|css))(?:\?v=[^"]*)?"/g, '$1="$2?v=linguahub1"');
+    result = result.replace(/(src|href)="(\/_next\/static\/[^"?]+\.(?:js|css))(?:\?v=[^"]*)?"/g, '$1="$2?v=linguahub2"');
   }
   return result;
 }
