@@ -14,6 +14,8 @@ const SHADOWING_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/shadowing\/(
 const DICTATION_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/dictation\/([^/]+)\.json$/i;
 const DICTATION_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/dictation\/([^/]+)\/?$/i;
 const PROFILE_SUB_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?profile\/[^/]+\/?$/i;
+const FALLBACK_LOCALE_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:ar|de|el|es|id|ja|ko|ms|pt|ru|th|tr|uk|zh-CN|zh-TW)\/(.+)$/i;
+const FALLBACK_LOCALE_PAGE_RE = /^\/(?:ar|de|el|es|id|ja|ko|ms|pt|ru|th|tr|uk|zh-CN|zh-TW)(?:\/(.*))?$/i;
 const BLOCKED_BILLING_API_PREFIXES = [
   "/api/prices",
   "/api/promo/active",
@@ -409,6 +411,30 @@ export default {
       const staticMatch = await resolveStaticAsset(env, url.origin, url.pathname, request.method);
       if (staticMatch) {
         return sendAssetResponse(request, staticMatch.response, staticMatch.assetPath);
+      }
+
+      const fallbackLocaleDataMatch = FALLBACK_LOCALE_DATA_RE.exec(url.pathname);
+      if (fallbackLocaleDataMatch) {
+        const buildId = fallbackLocaleDataMatch[1];
+        const rest = fallbackLocaleDataMatch[2];
+        const fallbackData =
+          (await resolveStaticAsset(env, url.origin, `/_next/data/${buildId}/en/${rest}`, request.method)) ||
+          (await resolveStaticAsset(env, url.origin, `/_next/data/${buildId}/vi/${rest}`, request.method));
+        if (fallbackData) {
+          return sendAssetResponse(request, fallbackData.response, fallbackData.assetPath);
+        }
+      }
+
+      const fallbackLocalePageMatch = FALLBACK_LOCALE_PAGE_RE.exec(url.pathname);
+      if (fallbackLocalePageMatch) {
+        const rest = fallbackLocalePageMatch[1] || "";
+        const tail = rest ? `/${rest}` : "/";
+        const fallbackPage =
+          (await resolveStaticAsset(env, url.origin, tail, request.method)) ||
+          (await resolveStaticAsset(env, url.origin, rest ? `/vi/${rest}` : "/vi", request.method));
+        if (fallbackPage) {
+          return sendAssetResponse(request, fallbackPage.response, fallbackPage.assetPath);
+        }
       }
 
       const dictationPageMatch = DICTATION_PAGE_RE.exec(url.pathname);
