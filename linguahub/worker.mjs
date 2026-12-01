@@ -34,14 +34,14 @@ for (const [key, value] of Object.entries(apiFixturesData)) {
 
 function syncEnv(env) {
   if (!env) return;
-  if (typeof env.SUPABASE_URL === "string" && env.SUPABASE_URL) {
-    process.env.SUPABASE_URL = env.SUPABASE_URL;
+  if (typeof env.SUPABASE_URL === "string" && env.SUPABASE_URL.trim()) {
+    process.env.SUPABASE_URL = env.SUPABASE_URL.trim();
   }
-  if (typeof env.SUPABASE_PUBLISHABLE_KEY === "string" && env.SUPABASE_PUBLISHABLE_KEY) {
-    process.env.SUPABASE_PUBLISHABLE_KEY = env.SUPABASE_PUBLISHABLE_KEY;
+  if (typeof env.SUPABASE_PUBLISHABLE_KEY === "string" && env.SUPABASE_PUBLISHABLE_KEY.trim()) {
+    process.env.SUPABASE_PUBLISHABLE_KEY = env.SUPABASE_PUBLISHABLE_KEY.trim();
   }
-  if (typeof env.SITE_URL === "string" && env.SITE_URL) {
-    process.env.SITE_URL = env.SITE_URL;
+  if (typeof env.SITE_URL === "string" && env.SITE_URL.trim()) {
+    process.env.SITE_URL = env.SITE_URL.trim();
   }
 }
 
