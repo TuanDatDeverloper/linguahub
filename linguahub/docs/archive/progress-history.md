@@ -129,3 +129,15 @@ Thiết lập đồng bộ icon, favicon, logo và mascot chim cánh cụt cho `
   - E2E 2-user JWT suite: `45/45` pass (đã sửa lỗi lệch đồng hồ ở `POST /api/private-chat/:id/read`, xác nhận `unread_count` giảm `1 -> 0`).
   - Kiểm thử trình duyệt thật (5 trang): `/vi/shadowing`, `/vi/lessons/shadowing/kikis-delivery-service-official-english-trailer` (không redirect, chấm thử `100` điểm + 10 chip xanh lá), `/vi/stories` (63 truyện, lọc `A1` -> 11, tìm `Cinderella` -> 1), `/vi/stories/cinderella` (audio bar, nút Lưu `78`, bình luận), `/vi/chat` (tab Chat cộng đồng & Bạn bè, hiển thị tin nhắn thật từ Supabase). Ghi nhận React hydration error `#418`/`#423` sẵn có từ `stripExternalHtmlBlocks()` trên cả các trang tĩnh cũ.
   - Đã dừng server test và xóa sạch 2 user test (`e2e.alpha@linguahub.local`, `e2e.beta@linguahub.local`) cùng toàn bộ dữ liệu test trong Supabase.
+
+
+## Giai đoạn: Sửa triệt để lỗi đáp án lặp cứng trên bài học Dictation/Shadowing (`2026-12-19`)
+
+- **Nguyên nhân gốc**: `public/_next/data/5yvq-OgoPecVqxR6LR8-B/{vi,en}/lessons/dictation/` chỉ có `12` bài tĩnh; `212` bài còn lại gọi `fetchYoutubeLessonData()` ở [lib/listening-backend.mjs](./lib/listening-backend.mjs), nơi parser XML cũ chỉ đọc `<text start dur>` nên không parse được `timedtext format="3"` (`<p t d><s>`) của YouTube và rơi vào `buildFallbackSentences()` (`"Welcome to today's English listening lesson..."`).
+- **Sửa code (`lib/listening-backend.mjs`, `lib/lesson-transcripts.json`)**:
+  - Thêm `fetchYoutubeCaptionsInnertube(videoId)` (ưu tiên `ANDROID 20.10.38`, fallback `IOS 20.10.4`), tải `&fmt=json3` trước rồi fallback `srv3` XML.
+  - Nâng cấp `parseJson3Captions()`, `parseXmlCaptions()` (hỗ trợ cả `<text>` và `<p t d><s>`), `trimOverlappingEvents()` và `mergeCaptionSegments()` (lọc tag `[Music]`/`[Applause]`/`[Laughter]`/`♪`, cắt chồng lấn ASR, ngắt câu tự nhiên).
+  - Ngừng cache kết quả fallback vào `youtubeCache`.
+  - Bake sẵn `184/212` transcript thật vào `lib/lesson-transcripts.json` (`821 KB` JSON, tổng upload Worker `2244.77 KiB / gzip 523.14 KiB`), đồng bộ `resolvedUrl` theo `baked.videoId` để video khớp chính xác lời thoại (kết hợp `12` bài tĩnh = `196/224` bài có lời thoại thật tức thì không tốn mạng runtime).
+  - `28` bài còn lại hiện chưa có phụ đề tiếng Anh từ video gốc trên YouTube (để lại danh sách trong log kiểm tra, vẫn hoạt động qua fallback runtime khi YouTube bổ sung hoặc thay URL).
+- **Deploy**: commit `3508cc5` (parser fix, run `50504535511` pass `23s`) + commit bake `lib/lesson-transcripts.json`.
