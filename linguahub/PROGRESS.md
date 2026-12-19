@@ -7,7 +7,7 @@ Cập nhật lần cuối: `2026-12-19` | Lịch sử chi tiết các hạng m�
 - **Thương hiệu & tài nguyên tĩnh**: Sử dụng đồng bộ nhận diện `LinguaHub` với logo chữ `L` trắng trên nền xanh dương bo góc (`/assets/images/favicon/logo.png`, `/assets/images/favicon/favicon.svg`).
 - **Cache-busting & Rewrite SSR**:
   - `server.mjs` trả `Cache-Control: no-cache` (`MUTABLE_CACHE`) cho mọi file, khởi chạy qua `node server.mjs --port=4173`.
-  - Không sửa tên file JS trong `_buildManifest.js`; dùng regex trong `rewriteBody()` ([lib/rewrite.mjs](./lib/rewrite.mjs)) cùng `main-0f4aa6f53e4508ff.js` và `webpack-54d8d60c88d47f24.js` để gắn đồng bộ `?v=linguahub2` cho asset `/_next/static/*`.
+  - Không sửa tên file JS trong `_buildManifest.js`; dùng regex trong `rewriteBody()` ([lib/rewrite.mjs](./lib/rewrite.mjs)) cùng `main-0f4aa6f53e4508ff.js` và `webpack-54d8d60c88d47f24.js` để gắn đồng bộ `?v=linguahub3` cho asset `/_next/static/*`.
   - Gỡ khóa `hostname` (`255:0` -> `0:0`) trong hàm `mix()` của module `58102` ([_app-19a95d9017bc66c2.js](./public/_next/static/chunks/pages/_app-19a95d9017bc66c2.js)) để giải mã `pageProps.payload` của bài học và truyện hoạt động trên mọi domain.
 - **Chính sách miễn phí 100%**:
   - Chặn/redirect `302` về `/` (kèm `__N_REDIRECT` cho `_next/data`) các route `/pricing`, `/checkout`, `/activation`, `/affiliate`; API thanh toán/gói/khuyến mãi trả `{"data":[]}`.
@@ -22,9 +22,9 @@ Cập nhật lần cuối: `2026-12-19` | Lịch sử chi tiết các hạng m�
 
 ## 2. Tính năng đã chạy ổn định
 
-- **Server & Rewrite**: Phục vụ tĩnh, dữ liệu API nội bộ, rewrite SSR/API, điều hướng miễn phí và cache-busting `?v=linguahub2`.
+- **Server & Rewrite**: Phục vụ tĩnh, dữ liệu API nội bộ, rewrite SSR/API, điều hướng miễn phí, chặn/redirect các mục đã gỡ (`/practice-english-speaking`, `/exams/*`) và cache-busting `?v=linguahub3`.
 - **Triển khai Cloudflare Workers & Auto-Deploy GitHub**: Đã đưa ứng dụng lên `https://linguahub.dat5w7w7.workers.dev` qua `worker.mjs` + `wrangler.jsonc` (`nodejs_compat`, Static Assets binding `ASSETS`, secrets Supabase cấu hình trên Worker), đồng bộ auto-deploy mỗi khi push lên `main` qua `.github/workflows/deploy-cloudflare.yml`. Đã track và deploy full 4.445 file dữ liệu/media (`vi`, `en`, toàn bộ `assets/assets`, `assets/blog`, `_next/data/vi`, `_next/data/en`, `blog`, `stories`, `community-lessons`), đồng thời giữ fallback sang `en`/`vi` trong `worker.mjs` cho 15 ngôn ngữ phụ.
-- **Giao diện sạch & Miễn phí toàn bộ**: Nhận diện `LinguaHub`, mở khóa toàn bộ bài học dictation, shadowing, truyện chêm, từ vựng, mini-game, đề thi IELTS/TOEIC và tạo bài học YouTube; đã gỡ hoàn toàn banner quảng cáo `Baolingo`.
+- **Giao diện sạch & Miễn phí toàn bộ**: Nhận diện `LinguaHub`, mở khóa toàn bộ bài học dictation, shadowing, truyện chêm, từ vựng, mini-game và tạo bài học YouTube; đã gỡ hoàn toàn banner quảng cáo `Baolingo` và các mục **Luyện nói** (`/practice-english-speaking`), **Luyện thi TOEIC** (`/exams/toeic`), **Luyện thi IELTS** (`/exams/ielts`).
 - **Auth & Backend Supabase**: Đăng nhập/đăng ký qua Email OTP & Magic Link, duy trì/làm mới phiên tự động qua Axios interceptor + cookie phiên (`access_token`, `refresh_token`, chống race condition khi làm mới đồng thời); đầy đủ API hồ sơ, upload avatar/background, ví kim cương, streak, cấp độ & XP (`xp_to_next_level`, `progress_pct`), lịch hoạt động 90 ngày (`daily_activity`), ôn tập nhanh từ vựng (SM-2) & câu sai (`vocab_learning_progress`, `sentence_reviews`), nhiệm vụ ngày tự động hoàn thành khi học, bảng xếp hạng thật từ Supabase (`/api/leaderboard/home`, `/api/leaderboard/monthly`), ghi chú câu, shop vật phẩm và thông báo.
 - **Kiểm thử gần nhất**:
   - Vượt qua `node --check`, 16/16 test API xác thực, kiểm thử UI (`/login`, `/vi/login`, `LoginModal`), và end-to-end Email OTP thật với Gmail.
@@ -39,6 +39,7 @@ Cập nhật lần cuối: `2026-12-19` | Lịch sử chi tiết các hạng m�
   - Hoàn thiện 100% backend & runtime cho **Shadowing**, **Truyện chêm** và **Chat** (migration `add_stories_chat_friends_tables`, [lib/stories-catalog.json](./lib/stories-catalog.json), [lib/stories-backend.mjs](./lib/stories-backend.mjs), [lib/chat-backend.mjs](./lib/chat-backend.mjs), [pages/lessons/shadowing/[lessonSlug]-6145dffb9c1279a2.js](./public/_next/static/chunks/pages/lessons/shadowing/[lessonSlug]-6145dffb9c1279a2.js), [server.mjs](./server.mjs), [worker.mjs](./worker.mjs)): mở route thật `/lessons/shadowing/[lessonSlug]` (tách tiến độ độc lập với dictation, chấm điểm `compareWords` + `ScoreArc` + `MediaRecorder`/Web Speech API + fallback nhập tay), backend 63 truyện (filter/search/sort/related/view/favorite/progress/comments + thưởng XP/kim cương lần đầu), Community Chat/moderation, Friends và Private Chat/block/report (đã fix lệch đồng hồ client/DB khi đánh dấu đã đọc). Đã deploy Cloudflare Workers (`cd272d1`), pass `19/19` public/SSR, `45/45` E2E 2-user và browser QA production.
   - Sửa triệt để lỗi đáp án bị gắn cứng `"Welcome to today's English listening lesson..."` trên bài học dictation/shadowing động: nâng cấp [lib/listening-backend.mjs](./lib/listening-backend.mjs) dùng YouTube Innertube `ANDROID`/`IOS` + parser `json3`/`srv3` XML (`<p t d><s>`) + lọc tag âm thanh + `>>` + nối `segs` bằng `""` + chỉ chọn phụ đề tiếng Anh (`en*`) + ưu tiên baked transcript ở `/api/community-lessons/:id/transcript` + không cache fallback; bake sẵn `184` transcript thật vào [lib/lesson-transcripts.json](./lib/lesson-transcripts.json).
   - Gỡ bỏ sạch `28` bài không có phụ đề tiếng Anh gốc khỏi toàn bộ dữ liệu catalog (`dictation`/`shadowing`/`topics` JSON + SSR HTML `__NEXT_DATA__`), community/shorts/tags/channels và [lib/lesson-media-map.json](./lib/lesson-media-map.json) (gỡ cả chủ đề rỗng `voa-learning-english`), đạt **`196/196` bài (100% có phụ đề tiếng Anh thật: `12` bài tĩnh + `184` bài bake sẵn, `0` thiếu)**; Worker bundle `2244.46 KiB / gzip 522.55 KiB`.
+  - Gỡ bỏ hoàn toàn 3 mục **Luyện nói** (`/practice-english-speaking`), **Luyện thi TOEIC** (`/exams/toeic`), **Luyện thi IELTS** (`/exams/ielts`) khỏi toàn bộ menu/sidebar/footer/trang chủ/liên kết liên quan (`7963`, `8874`, `8936`, `pages/index`, `pages/games`, `pages/vocabulary`), lọc SSR trong [lib/rewrite.mjs](./lib/rewrite.mjs) (nâng `?v=linguahub3` đồng bộ với `main` & `webpack`), và chặn/redirect `302 -> /` (+ `__N_REDIRECT`) ở [server.mjs](./server.mjs) & [worker.mjs](./worker.mjs) (giữ nguyên **Shadowing** `/shadowing`); Worker bundle `2245.43 KiB / gzip 522.69 KiB`.
 
 ## 3. Lỗi tồn đọng & Tác vụ đang làm dở
 
@@ -46,4 +47,4 @@ Cập nhật lần cuối: `2026-12-19` | Lịch sử chi tiết các hạng m�
 
 ## 4. Kế hoạch các bước tiếp theo
 
-- Mở rộng backend cho `/vocabulary`, `/exams/*`, `/games`, `/community` khi cần và làm mới `4` bài bake lỗi ở trên khi IP hết giới hạn YouTube `timedtext` (429).
+- Mở rộng backend cho `/vocabulary`, `/games`, `/community` khi cần và làm mới `4` bài bake lỗi ở trên khi IP hết giới hạn YouTube `timedtext` (429).

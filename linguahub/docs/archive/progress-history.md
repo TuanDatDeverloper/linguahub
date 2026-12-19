@@ -158,3 +158,19 @@ Thiết lập đồng bộ icon, favicon, logo và mascot chim cánh cụt cho `
   - HTTP local (`127.0.0.1:4189`): `/vi/dictation`, `/vi/shadowing`, `/vi/topics`, `/vi/community-lessons`, `/api/lessons` (`170`), `/api/community-lessons` (`22`), `/api/community-lessons/shorts` (`9`), bài bake & bài tĩnh đều `200`; bài đã gỡ `/vi/lessons/dictation/love-mom` trả `404`.
   - `npx wrangler deploy --dry-run`: `Total Upload: 2244.46 KiB / gzip: 522.55 KiB`.
 - **Ghi nhận tồn đọng riêng**: `4` bài đã bake trước đó có chất lượng phụ đề lỗi (phát hiện khi audit: `consonant-21-j` tiếng Hindi, `day-what-day-is-it-today-its-wednesday-easy-dialogue-english-video-for-kids` ASR Tây Ban Nha, `rescue-your-st-patricks-day-leftovers` 1 từ `"For"`, `elon-s-bombshell-lawsuit-against-openai` lỗi tách chữ cái) cần làm mới khi IP hết giới hạn 429.
+
+## Giai đoạn: Gỡ bỏ mục Luyện nói, Luyện thi TOEIC và Luyện thi IELTS (`2026-12-19`)
+
+- **UI JS chunks (giữ nguyên Shadowing `/shadowing`)**:
+  - `7963-07d6ff3cd7352ba9.js`: gỡ `/practice-english-speaking`, `/exams/toeic`, `/exams/ielts` khỏi sidebar app.
+  - `8874-b7741a5847b900ff.js`: gỡ `speaking`, `examsIelts`, `examsToeic` khỏi header (`eL`), dropdown (`eG`) và footer.
+  - `pages/index-1ae47188658f8d74.js`: gỡ 3 card `community` (`/practice-english-speaking`), `examsIelts`, `examsToeic` (giữ card `speaking` trỏ `/shadowing`).
+  - `8936-3a34213d72055cff.js`, `pages/games-bc57c5c30d550366.js`, `pages/vocabulary-5457c05b047fa177.js`: gỡ liên kết liên quan tới `speaking` / `examsToeic` / `examsIelts`.
+- **SSR & Cache-busting**:
+  - [lib/rewrite.mjs](../../lib/rewrite.mjs): lọc bỏ wrapper `<div class="relative">`, `<li>` và `<a>` trỏ tới `/practice-english-speaking`, `/exams/toeic`, `/exams/ielts` trong `stripExternalHtmlBlocks()`; nâng `?v=linguahub2` -> `?v=linguahub3` đồng bộ với `main-0f4aa6f53e4508ff.js` và `webpack-54d8d60c88d47f24.js`.
+- **Route blocking**:
+  - [server.mjs](../../server.mjs) & [worker.mjs](../../worker.mjs): thêm `BLOCKED_FEATURE_PAGE_RE` (redirect `302 -> /`) và `BLOCKED_FEATURE_DATA_RE` (trả `200` kèm `__N_REDIRECT: "/"` cho `_next/data`).
+- **Kiểm thử**:
+  - `node --check` pass `11/11` file JS/MJS đã sửa.
+  - HTTP local (`127.0.0.1:4189`): `18/18` pass (`7/7` trang chính trả `200`, `?v=linguahub3`, giữ `/shadowing`, `0` `href` trỏ tới 3 mục đã gỡ; `8/8` URL bị chặn redirect `302 -> /`; `3/3` `_next/data` trả `__N_REDIRECT: "/"`).
+  - `npx wrangler deploy --dry-run`: `Total Upload: 2245.43 KiB / gzip: 522.69 KiB`.

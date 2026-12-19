@@ -103,6 +103,8 @@ async function handleNextImage(req, res, url) {
 
 const BLOCKED_BILLING_PAGE_RE = /^\/(?:[a-z]{2}\/)?(?:pricing|checkout|activation|affiliate)(?:\/|$)/i;
 const BLOCKED_BILLING_DATA_RE = /^\/_next\/data\/[^/]+\/(?:[a-z]{2}\/)?(?:pricing|checkout|activation|affiliate)\.json$/i;
+const BLOCKED_FEATURE_PAGE_RE = /^\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams)(?:\/|$)/i;
+const BLOCKED_FEATURE_DATA_RE = /^\/_next\/data\/[^/]+\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams)(?:\.json|\/|$)/i;
 const SHADOWING_DATA_RE = /^\/_next\/data\/[^/]+\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/shadowing\/([^/]+)\.json$/i;
 const SHADOWING_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/shadowing\/([^/]+)\/?$/i;
 const DICTATION_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/dictation\/([^/]+)\.json$/i;
@@ -311,7 +313,7 @@ const server = http.createServer(async (req, res) => {
     }
     const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
 
-    if (BLOCKED_BILLING_DATA_RE.test(url.pathname)) {
+    if (BLOCKED_BILLING_DATA_RE.test(url.pathname) || BLOCKED_FEATURE_DATA_RE.test(url.pathname)) {
       const payload = Buffer.from(JSON.stringify({ pageProps: { __N_REDIRECT: "/", __N_REDIRECT_STATUS: 307 }, __N_SSP: true }));
       res.writeHead(200, {
         "content-type": "application/json; charset=utf-8",
@@ -321,7 +323,7 @@ const server = http.createServer(async (req, res) => {
       res.end(payload);
       return;
     }
-    if (BLOCKED_BILLING_PAGE_RE.test(url.pathname)) {
+    if (BLOCKED_BILLING_PAGE_RE.test(url.pathname) || BLOCKED_FEATURE_PAGE_RE.test(url.pathname)) {
       res.writeHead(302, { Location: "/", "cache-control": MUTABLE_CACHE });
       res.end();
       return;

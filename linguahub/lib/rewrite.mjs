@@ -13,10 +13,10 @@ const TEXT_REWRITES = [
   ["Google veya Apple", "Google"],
   ["Google чи Apple", "Google"],
   ["Google 或 Apple", "Google"],
-  ["/favicon.ico\"", "/favicon.ico?v=linguahub2\""],
-  ["/favicon/96x96.png\"", "/favicon/96x96.png?v=linguahub2\""],
-  ["/assets/images/favicon/favicon.svg\"", "/assets/images/favicon/favicon.svg?v=linguahub2\""],
-  ["/assets/images/favicon/logo.png\"", "/assets/images/favicon/logo.png?v=linguahub2\""]
+  ["/favicon.ico\"", "/favicon.ico?v=linguahub3\""],
+  ["/favicon/96x96.png\"", "/favicon/96x96.png?v=linguahub3\""],
+  ["/assets/images/favicon/favicon.svg\"", "/assets/images/favicon/favicon.svg?v=linguahub3\""],
+  ["/assets/images/favicon/logo.png\"", "/assets/images/favicon/logo.png?v=linguahub3\""]
 ];
 
 const NEW_LOGO_IMAGE_MARKUP =
@@ -130,6 +130,11 @@ function stripExternalHtmlBlocks(text) {
       ""
     );
   }
+  if (result.includes("/practice-english-speaking") || result.includes("/exams/toeic") || result.includes("/exams/ielts")) {
+    result = result.replace(/<div class="relative"><a\b[^>]*href="\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams\/(?:toeic|ielts))"[^>]*>[\s\S]*?<\/a><\/div>/g, "");
+    result = result.replace(/<li\b[^>]*><a\b[^>]*href="\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams\/(?:toeic|ielts))"[^>]*>[\s\S]*?<\/a><\/li>/g, "");
+    result = result.replace(/<a\b[^>]*href="\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams\/(?:toeic|ielts))"[^>]*>[\s\S]*?<\/a>/g, "");
+  }
   return result;
 }
 
@@ -145,7 +150,7 @@ export function rewriteBody(bodyText) {
     }
   }
   if (result.includes("/_next/static/")) {
-    result = result.replace(/(src|href)="(\/_next\/static\/[^"?]+\.(?:js|css))(?:\?v=[^"]*)?"/g, '$1="$2?v=linguahub2"');
+    result = result.replace(/(src|href)="(\/_next\/static\/[^"?]+\.(?:js|css))(?:\?v=[^"]*)?"/g, '$1="$2?v=linguahub3"');
   }
   return result;
 }
