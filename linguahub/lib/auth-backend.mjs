@@ -14,6 +14,8 @@ import {
   recordDailyActivity
 } from "./dashboard-backend.mjs";
 import { handleListeningApi } from "./listening-backend.mjs";
+import { handleStoriesApi } from "./stories-backend.mjs";
+import { handleChatApi } from "./chat-backend.mjs";
 
 const DEFAULT_AVATAR = "/assets/images/favicon/logo.png";
 const DAILY_CHECKIN_REWARD = 50;
@@ -1362,8 +1364,10 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
 
   if (pathname.startsWith("/api/user/completed-sentences/") && method === "GET") {
     const lessonId = decodeURIComponent(pathname.slice("/api/user/completed-sentences/".length));
+    const reqType = String(url.searchParams.get("type") || "").trim().toLowerCase();
     const resolved = await resolveSession(req);
-    const items = resolved?.profile?.completed_sentences?.[lessonId] || [];
+    const key = reqType === "shadowing" ? `shadowing:${lessonId}` : lessonId;
+    const items = resolved?.profile?.completed_sentences?.[key] || [];
     sendJson(req, res, 200, { status: "success", message: "OK", data: items }, cookieHeaders(resolved));
     return true;
   }
@@ -1371,13 +1375,16 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
   if (pathname === "/api/lessons/progress" && method === "GET") {
     const resolved = await resolveSession(req);
     const topicId = url.searchParams.get("topic_id");
+    const reqType = String(url.searchParams.get("type") || "").trim().toLowerCase();
     const lp = resolved?.profile?.lesson_progress || { completed: [], in_progress: [] };
-    if (!topicId) {
-      sendJson(req, res, 200, { status: "success", message: "OK", data: lp }, cookieHeaders(resolved));
-      return true;
-    }
-    const byTopic = (list) =>
-      (list || []).filter((item) => String(item?.lesson_id?.topic_id || item?.topic_id || "") === topicId);
+    const filterList = (list) =>
+      (list || []).filter((item) => {
+        if (topicId && String(item?.lesson_id?.topic_id || item?.topic_id || "") !== topicId) return false;
+        if (reqType === "shadowing" || reqType === "dictation") {
+          return String(item?.type || "dictation").toLowerCase() === reqType;
+        }
+        return true;
+      });
     sendJson(
       req,
       res,
@@ -1386,8 +1393,8 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
         status: "success",
         message: "OK",
         data: {
-          in_progress: byTopic(lp.in_progress),
-          completed: byTopic(lp.completed)
+          in_progress: filterList(lp.in_progress),
+          completed: filterList(lp.completed)
         }
       },
       cookieHeaders(resolved)
@@ -2267,26 +2274,6 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
     }
   }
 
-  if (pathname === "/api/private-chat/unread-count" && method === "GET") {
-    sendJson(req, res, 200, { status: "success", message: "OK", data: { count: 0, unread_count: 0 } });
-    return true;
-  }
-
-  if (pathname === "/api/private-chat/conversations" && method === "GET") {
-    sendJson(req, res, 200, {
-      status: "success",
-      message: "OK",
-      data: [],
-      pagination: { current_page: 1, total_pages: 1, total: 0 }
-    });
-    return true;
-  }
-
-  if (pathname === "/api/private-chat/block" && method === "GET") {
-    sendJson(req, res, 200, { status: "success", message: "OK", data: [] });
-    return true;
-  }
-
   if (pathname === "/api/community-stats/my-stats" && method === "GET") {
     sendJson(req, res, 200, {
       status: "success",
@@ -2477,6 +2464,57 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
     sendJson(req, res, 200, { status: "success", message: "Updated", data: { itemId, isActive: nextActive } }, cookieHeaders(resolved));
     return true;
   }
+
+  const storiesHandled = await handleStoriesApi(req, res, url, {
+    req,
+    res,
+    url,
+    method,
+    pathname,
+    dataDir,
+    publicDir,
+    assetReader,
+    helpers: {
+      sendJson,
+      requireAuth,
+      resolveSession,
+      parseJsonBody,
+      cookieHeaders,
+      getTimezone,
+      rewardHelpers: {
+        sendJson,
+        requireAuth,
+        resolveSession,
+        parseJsonBody,
+        cookieHeaders,
+        isoDateInTimezone,
+        getTimezone,
+        isValidMissionsPayload,
+        createDefaultMissions,
+        normalizeProfileRow
+      }
+    }
+  });
+  if (storiesHandled) return true;
+
+  const chatHandled = await handleChatApi(req, res, url, {
+    req,
+    res,
+    url,
+    method,
+    pathname,
+    dataDir,
+    publicDir,
+    assetReader,
+    helpers: {
+      sendJson,
+      requireAuth,
+      resolveSession,
+      parseJsonBody,
+      cookieHeaders
+    }
+  });
+  if (chatHandled) return true;
 
   const listeningHandled = await handleListeningApi(req, res, url, {
     req,

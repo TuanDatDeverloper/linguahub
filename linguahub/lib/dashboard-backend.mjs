@@ -550,11 +550,6 @@ export async function handleDashboardApi(ctx) {
     return true;
   }
 
-  if (pathname.startsWith("/api/friends/status/") && method === "GET") {
-    sendJson(req, res, 200, { status: "success", message: "OK", data: { friendship_status: "none" } });
-    return true;
-  }
-
   if (pathname === "/api/streak/calendar" && method === "GET") {
     const resolved = await requireAuth(req, res);
     if (!resolved) return true;
@@ -704,15 +699,21 @@ export async function handleDashboardApi(ctx) {
     }
 
     const completedSentences = { ...(resolved.profile.completed_sentences || {}) };
-    const existingList = Array.isArray(completedSentences[lessonId]) ? [...completedSentences[lessonId]] : [];
+    const sentenceStoreKey = isShadowing ? `shadowing:${lessonId}` : lessonId;
+    const existingList = Array.isArray(completedSentences[sentenceStoreKey]) ? [...completedSentences[sentenceStoreKey]] : [];
     if (!existingList.includes(sentenceId)) {
       existingList.push(sentenceId);
     }
-    completedSentences[lessonId] = existingList;
+    completedSentences[sentenceStoreKey] = existingList;
 
     const prevStats = resolved.profile.stats || {};
     const prevOverall = prevStats.overall_stats || {};
     const prevShadow = prevStats.shadowing_stats || {};
+    const prevShadowTotal = Number(prevShadow.total_sentences || 0);
+    const prevShadowAvg = Number(prevShadow.average_score || 0);
+    const nextShadowAvg = prevShadowTotal > 0
+      ? Math.round((prevShadowAvg * prevShadowTotal + sentenceScore) / (prevShadowTotal + 1))
+      : sentenceScore;
     const nextStats = {
       ...prevStats,
       overall_stats: {
@@ -722,7 +723,8 @@ export async function handleDashboardApi(ctx) {
       shadowing_stats: isShadowing
         ? {
             ...prevShadow,
-            total_sentences: Number(prevShadow.total_sentences || 0) + 1
+            total_sentences: prevShadowTotal + 1,
+            average_score: nextShadowAvg
           }
         : prevShadow
     };
@@ -731,12 +733,17 @@ export async function handleDashboardApi(ctx) {
       completed: Array.isArray(resolved.profile.lesson_progress?.completed) ? [...resolved.profile.lesson_progress.completed] : [],
       in_progress: Array.isArray(resolved.profile.lesson_progress?.in_progress) ? [...resolved.profile.lesson_progress.in_progress] : []
     };
+    const matchIdAndMode = (it) =>
+      String(it?.lesson_id?._id || it?.lesson_id || it?._id || it) === lessonId &&
+      String(it?.type || "dictation").toLowerCase() === mode;
     if (lessonId !== "general") {
-      const isAlreadyCompleted = lp.completed.some((it) => String(it?.lesson_id?._id || it?.lesson_id || it?._id || it) === lessonId);
+      const isAlreadyCompleted = lp.completed.some(matchIdAndMode);
       if (!isAlreadyCompleted) {
-        const idx = lp.in_progress.findIndex((it) => String(it?.lesson_id?._id || it?.lesson_id || it?._id || it) === lessonId);
+        const idx = lp.in_progress.findIndex(matchIdAndMode);
         const entry = {
           lesson_id: lessonSlug ? { _id: lessonId, slug: lessonSlug, title: payload.lesson_title || "", thumbnail: payload.lesson_thumbnail || "" } : lessonId,
+          type: mode,
+          score: sentenceScore,
           progress: Math.min(99, existingList.length * 10),
           updated_at: new Date().toISOString()
         };
@@ -837,7 +844,9 @@ export async function handleDashboardApi(ctx) {
       completed: Array.isArray(resolved.profile.lesson_progress?.completed) ? [...resolved.profile.lesson_progress.completed] : [],
       in_progress: Array.isArray(resolved.profile.lesson_progress?.in_progress) ? [...resolved.profile.lesson_progress.in_progress] : []
     };
-    const matchId = (it) => String(it?.lesson_id?._id || it?.lesson_id || it?._id || it) === lessonId;
+    const matchId = (it) =>
+      String(it?.lesson_id?._id || it?.lesson_id || it?._id || it) === lessonId &&
+      String(it?.type || "dictation").toLowerCase() === mode;
     const prevEntry = lp.in_progress.find(matchId) || lp.completed.find(matchId);
     lp.in_progress = lp.in_progress.filter((it) => !matchId(it));
 
@@ -859,6 +868,12 @@ export async function handleDashboardApi(ctx) {
     const prevStats = resolved.profile.stats || {};
     const prevOverall = prevStats.overall_stats || {};
     const prevShadow = prevStats.shadowing_stats || {};
+    const prevShadowLessons = Number(prevShadow.total_lessons || 0);
+    const prevShadowAvg = Number(prevShadow.average_score || 0);
+    const nextShadowLessons = prevShadowLessons + (wasCompleted ? 0 : 1);
+    const nextShadowAvg = prevShadowLessons > 0 && !wasCompleted
+      ? Math.round((prevShadowAvg * prevShadowLessons + score) / nextShadowLessons)
+      : score;
     const nextStats = {
       ...prevStats,
       overall_stats: {
@@ -868,7 +883,8 @@ export async function handleDashboardApi(ctx) {
       shadowing_stats: mode === "shadowing"
         ? {
             ...prevShadow,
-            total_lessons: Number(prevShadow.total_lessons || 0) + (wasCompleted ? 0 : 1)
+            total_lessons: nextShadowLessons,
+            average_score: nextShadowAvg
           }
         : prevShadow
     };
@@ -915,16 +931,30 @@ export async function handleDashboardApi(ctx) {
     if (!resolved) return true;
     const body = await parseJsonBody(req);
     const lessonId = String(body?.lesson_id || "");
+    const reqMode = String(body?.type || "").trim().toLowerCase();
+    const shouldKeep = (it) => {
+      const sameId = String(it?.lesson_id?._id || it?.lesson_id || it?._id || it) === lessonId;
+      if (!sameId) return true;
+      if (reqMode === "shadowing" || reqMode === "dictation") {
+        return String(it?.type || "dictation").toLowerCase() !== reqMode;
+      }
+      return false;
+    };
     const lp = {
-      completed: (resolved.profile.lesson_progress?.completed || []).filter(
-        (it) => String(it?.lesson_id?._id || it?.lesson_id || it?._id || it) !== lessonId
-      ),
-      in_progress: (resolved.profile.lesson_progress?.in_progress || []).filter(
-        (it) => String(it?.lesson_id?._id || it?.lesson_id || it?._id || it) !== lessonId
-      )
+      completed: (resolved.profile.lesson_progress?.completed || []).filter(shouldKeep),
+      in_progress: (resolved.profile.lesson_progress?.in_progress || []).filter(shouldKeep)
     };
     const completedSentences = { ...(resolved.profile.completed_sentences || {}) };
-    if (lessonId) delete completedSentences[lessonId];
+    if (lessonId) {
+      if (reqMode === "shadowing") {
+        delete completedSentences[`shadowing:${lessonId}`];
+      } else if (reqMode === "dictation") {
+        delete completedSentences[lessonId];
+      } else {
+        delete completedSentences[lessonId];
+        delete completedSentences[`shadowing:${lessonId}`];
+      }
+    }
     await resolved.userClient
       .from("profiles")
       .update({

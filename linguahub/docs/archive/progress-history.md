@@ -102,3 +102,30 @@ Thiết lập đồng bộ icon, favicon, logo và mascot chim cánh cụt cho `
 - Đổi tên thư mục dự án từ `tuandat-english` sang `linguahub`, cập nhật `.gitignore`, `README.md`, `package.json`, `server.mjs`, `lib/auth-backend.mjs`, `lib/rewrite.mjs` (`?v=linguahub1`).
 - Tạo bộ logo/favicon mới (chữ `L` trắng trên nền xanh dương `#1D63ED` bo góc) cho toàn bộ kích thước PNG (`16`, `32`, `96`, `160`, `180`, `512`), `favicon.ico` và `favicon.svg`.
 - Thay thế đồng bộ thương hiệu `TuanDat` -> `LinguaHub` trên toàn bộ `.html`, `.json`, `.js` trong `public/` và xác minh bằng `npm run verify`.
+
+
+## Giai đoạn: Hoàn thiện 100% Backend & Runtime cho Shadowing, Truyện chêm và Chat (`2026-12-19`)
+
+- **Migration Supabase (`add_stories_chat_friends_tables`)** trên project `kzbostitltwpeddpfhqo`:
+  - Tạo 10 bảng mới kèm index và RLS đầy đủ (`(select auth.uid())`, `TO authenticated`/`TO anon`, `UPDATE` có cả `USING` và `WITH CHECK`): `story_stats`, `story_favorites`, `story_progress`, `community_chat_messages`, `community_chat_bans`, `friendships`, `private_conversations`, `private_messages`, `user_blocks`, `content_reports`.
+  - Tạo trigger `private.sync_story_favorite_count()` đồng bộ `story_stats.favorite_count` tự động từ `story_favorites`.
+  - Tạo RPC `public.increment_story_view(p_story_id text)` (`SECURITY DEFINER`, `SET search_path = ''`, grant `anon`/`authenticated`).
+  - Advisors (`get_issues`): `0` lỗi `critical`, `0` `auth_rls_initplan` và `0` `unindexed_foreign_keys` trên 10 bảng mới.
+- **Truyện chêm (`lib/stories-catalog.json`, `lib/stories-backend.mjs`)**:
+  - Giải mã 63 truyện trong `public/_next/data/5yvq-OgoPecVqxR6LR8-B/vi/stories/*.json` thành `lib/stories-catalog.json` (222.975 bytes).
+  - Triển khai đầy đủ API: `GET /api/stories` (lọc `level`, `collection`, `q`, `sort=popular|new`, phân trang), `GET /api/stories/favorites`, `GET /api/stories/:id/related`, `POST|GET /api/stories/:id/view`, `GET|POST /api/stories/:id/favorite`, `GET|PUT /api/stories/:id/progress` (thưởng `40 XP` + `15 💎` khi hoàn thành lần đầu), kết hợp bình luận sẵn có ở `lib/listening-backend.mjs` (`/api/stories/:id/comments`).
+- **Chat & Bạn bè (`lib/chat-backend.mjs`)**:
+  - Community Chat: `GET|POST /api/community-chat`, `PATCH /api/community-chat/:id/hide|unhide`, `POST /api/community-chat/ban|unban/:uid`.
+  - Friends: `GET /api/friends`, `GET /api/friends/requests/incoming`, `GET /api/friends/search`, `GET /api/friends/status/:targetId`, `POST /api/friends/request`, `POST /api/friends/accept|reject/:requestId`, `DELETE /api/friends/:id`.
+  - Private Chat / Block / Report: `POST /api/private-chat`, `GET /api/private-chat/conversations`, `GET /api/private-chat/:id/messages`, `POST /api/private-chat/messages`, `POST /api/private-chat/:id/read` (chống lệch đồng hồ client/DB bằng cách chọn mốc thời gian lớn nhất giữa `now()`, `last_message_at`, và `private_messages.created_at` mới nhất), `DELETE /api/private-chat/messages/:msgId` (xóa mềm), `GET /api/private-chat/unread-count`, `GET|POST /api/private-chat/block`, `GET /api/private-chat/block/check/:uid`, `DELETE /api/private-chat/block/:uid`, `POST /api/posts/reports`.
+  - Gỡ bỏ các stub cũ trong `lib/auth-backend.mjs` và `lib/dashboard-backend.mjs`.
+- **Shadowing (`public/_next/static/chunks/pages/lessons/shadowing/[lessonSlug]-6145dffb9c1279a2.js`, `server.mjs`, `worker.mjs`, `lib/auth-backend.mjs`, `lib/dashboard-backend.mjs`)**:
+  - Tách độc lập tiến độ Shadowing và Dictation (`completed_sentences["shadowing:" + lessonId]`, `lesson_progress.type`, lọc `?type=shadowing|dictation` ở `/api/user/completed-sentences/:lessonId` và `/api/lessons/progress`, tính trung bình `stats.shadowing_stats.average_score`).
+  - Gỡ bỏ redirect `302` / `__N_REDIRECT` ở `server.mjs` và `worker.mjs`, bổ sung `sendDynamicShadowingPage` nạp thêm chunk `2260-8606587551610c04.js` và trang `pages/lessons/shadowing/[lessonSlug]-6145dffb9c1279a2.js` dùng trực tiếp module webpack sẵn có (`58102.tA` + `52122.ow`, `97398.j`, `59338.mB`, `44774.J`, `1621.A`, `79617._`, `91777.x`, `75277.F`, `77383.{e4,Cr,xj}`).
+  - Hỗ trợ ghi âm `MediaRecorder` + nhận diện giọng nói Web Speech API, fallback nhập transcript thủ công để chấm điểm `compareWords` + `ScoreArc` trên mọi trình duyệt.
+- **Kết quả kiểm thử & Dọn dẹp**:
+  - `node --check` pass `7/7` file JS/MJS.
+  - Public/SSR suite (`http://127.0.0.1:4188`): `19/19` pass.
+  - E2E 2-user JWT suite: `45/45` pass (đã sửa lỗi lệch đồng hồ ở `POST /api/private-chat/:id/read`, xác nhận `unread_count` giảm `1 -> 0`).
+  - Kiểm thử trình duyệt thật (5 trang): `/vi/shadowing`, `/vi/lessons/shadowing/kikis-delivery-service-official-english-trailer` (không redirect, chấm thử `100` điểm + 10 chip xanh lá), `/vi/stories` (63 truyện, lọc `A1` -> 11, tìm `Cinderella` -> 1), `/vi/stories/cinderella` (audio bar, nút Lưu `78`, bình luận), `/vi/chat` (tab Chat cộng đồng & Bạn bè, hiển thị tin nhắn thật từ Supabase). Ghi nhận React hydration error `#418`/`#423` sẵn có từ `stripExternalHtmlBlocks()` trên cả các trang tĩnh cũ.
+  - Đã dừng server test và xóa sạch 2 user test (`e2e.alpha@linguahub.local`, `e2e.beta@linguahub.local`) cùng toàn bộ dữ liệu test trong Supabase.

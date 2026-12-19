@@ -169,6 +169,54 @@ async function sendDynamicDictationPage(req, res, locale, slug) {
   return true;
 }
 
+async function sendDynamicShadowingPage(req, res, locale, slug) {
+  const buildId = "5yvq-OgoPecVqxR6LR8-B";
+  const dataFile = findLessonDataJson(buildId, locale, slug);
+  let lessonData = null;
+  if (dataFile) {
+    lessonData = JSON.parse(await fsp.readFile(dataFile, "utf8"));
+  } else {
+    lessonData = await buildDynamicDictationLessonData(slug, locale || "vi", { publicDir: PUBLIC });
+  }
+  if (!lessonData) return false;
+  const templateFile = safeJoin(PUBLIC, path.join("vi", "lessons", "dictation", "movie-short-clip.html"));
+  if (!templateFile || !isFile(templateFile)) return false;
+
+  const templateHtml = await fsp.readFile(templateFile, "utf8");
+  const nextDataMatch = /(<script id="__NEXT_DATA__" type="application\/json">)([\s\S]*?)(<\/script>)/.exec(templateHtml);
+  if (!nextDataMatch) return false;
+
+  const nextData = JSON.parse(nextDataMatch[2]);
+  nextData.page = "/lessons/shadowing/[lessonSlug]";
+  nextData.props = { ...(nextData.props || {}), pageProps: lessonData.pageProps || {} };
+  nextData.query = { lessonSlug: slug };
+  nextData.locale = locale || "vi";
+
+  let injected = templateHtml.replace(
+    nextDataMatch[0],
+    `${nextDataMatch[1]}${JSON.stringify(nextData)}${nextDataMatch[3]}`
+  );
+  const shadowScripts =
+    '<script src="/_next/static/chunks/2260-8606587551610c04.js" defer=""></script>' +
+    '<script src="/_next/static/chunks/pages/lessons/shadowing/%5BlessonSlug%5D-6145dffb9c1279a2.js" defer=""></script>';
+  injected = injected.replace(
+    /<script src="\/_next\/static\/chunks\/pages\/lessons\/dictation\/(?:%5B|\[)lessonSlug(?:%5D|\])-95806c9eee963a67\.js(?:\?v=[^"]*)?" defer=""><\/script>/,
+    shadowScripts
+  );
+  const payload = Buffer.from(rewriteBody(injected), "utf8");
+  res.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "content-length": String(payload.length),
+    "cache-control": MUTABLE_CACHE
+  });
+  if (req.method === "HEAD") {
+    res.end();
+    return true;
+  }
+  res.end(payload);
+  return true;
+}
+
 async function sendDynamicTopicPage(req, res, locale, slug) {
   const topicData = await buildDynamicTopicData(slug, locale || "vi", { publicDir: PUBLIC });
   if (!topicData) return false;
@@ -281,27 +329,31 @@ const server = http.createServer(async (req, res) => {
 
     const shadowingDataMatch = SHADOWING_DATA_RE.exec(url.pathname);
     if (shadowingDataMatch) {
-      const loc = shadowingDataMatch[1] ? `/${shadowingDataMatch[1]}` : "";
-      const slug = shadowingDataMatch[2];
-      const payload = Buffer.from(
-        JSON.stringify({ pageProps: { __N_REDIRECT: `${loc}/lessons/dictation/${slug}`, __N_REDIRECT_STATUS: 307 }, __N_SSP: true })
-      );
-      res.writeHead(200, {
-        "content-type": "application/json; charset=utf-8",
-        "content-length": payload.length,
-        "cache-control": MUTABLE_CACHE
-      });
-      res.end(payload);
-      return;
+      const buildId = "5yvq-OgoPecVqxR6LR8-B";
+      const loc = shadowingDataMatch[1] || "vi";
+      const slug = decodeURIComponent(shadowingDataMatch[2]);
+      const fallbackData = findLessonDataJson(buildId, loc, slug);
+      if (fallbackData) {
+        await sendFile(req, res, fallbackData);
+        return;
+      }
+      const dynamicData = await buildDynamicDictationLessonData(slug, loc, { publicDir: PUBLIC });
+      if (dynamicData) {
+        const payload = Buffer.from(JSON.stringify(dynamicData), "utf8");
+        res.writeHead(200, {
+          "content-type": "application/json; charset=utf-8",
+          "content-length": payload.length,
+          "cache-control": MUTABLE_CACHE
+        });
+        res.end(payload);
+        return;
+      }
     }
 
     const shadowingPageMatch = SHADOWING_PAGE_RE.exec(url.pathname);
     if (shadowingPageMatch) {
-      const loc = shadowingPageMatch[1] ? `/${shadowingPageMatch[1]}` : "";
-      const slug = shadowingPageMatch[2];
-      res.writeHead(302, { Location: `${loc}/lessons/dictation/${slug}`, "cache-control": MUTABLE_CACHE });
-      res.end();
-      return;
+      const served = await sendDynamicShadowingPage(req, res, shadowingPageMatch[1] || "vi", decodeURIComponent(shadowingPageMatch[2]));
+      if (served) return;
     }
 
     const dictationDataMatch = DICTATION_DATA_RE.exec(url.pathname);

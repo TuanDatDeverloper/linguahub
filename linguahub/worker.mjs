@@ -244,6 +244,51 @@ async function sendDynamicDictationPage(request, assetReader, locale, slug) {
   });
 }
 
+async function sendDynamicShadowingPage(request, assetReader, locale, slug) {
+  const dataAsset = await findLessonDataJsonAsset(assetReader, BUILD_ID, locale, slug);
+  let lessonData = null;
+  if (dataAsset) {
+    lessonData = JSON.parse(await dataAsset.response.text());
+  } else {
+    lessonData = await buildDynamicDictationLessonData(slug, locale || "vi", { assetReader });
+  }
+  if (!lessonData) return null;
+  const templateRes = await assetReader.fetchAsset("vi/lessons/dictation/movie-short-clip.html", "GET");
+  if (!templateRes.ok) return null;
+
+  const templateHtml = await templateRes.text();
+  const nextDataMatch = /(<script id="__NEXT_DATA__" type="application\/json">)([\s\S]*?)(<\/script>)/.exec(templateHtml);
+  if (!nextDataMatch) return null;
+
+  const nextData = JSON.parse(nextDataMatch[2]);
+  nextData.page = "/lessons/shadowing/[lessonSlug]";
+  nextData.props = { ...(nextData.props || {}), pageProps: lessonData.pageProps || {} };
+  nextData.query = { lessonSlug: slug };
+  nextData.locale = locale || "vi";
+
+  let injected = templateHtml.replace(
+    nextDataMatch[0],
+    `${nextDataMatch[1]}${JSON.stringify(nextData)}${nextDataMatch[3]}`
+  );
+  const shadowScripts =
+    '<script src="/_next/static/chunks/2260-8606587551610c04.js" defer=""></script>' +
+    '<script src="/_next/static/chunks/pages/lessons/shadowing/%5BlessonSlug%5D-6145dffb9c1279a2.js" defer=""></script>';
+  injected = injected.replace(
+    /<script src="\/_next\/static\/chunks\/pages\/lessons\/dictation\/(?:%5B|\[)lessonSlug(?:%5D|\])-95806c9eee963a67\.js(?:\?v=[^"]*)?" defer=""><\/script>/,
+    shadowScripts
+  );
+  const rewritten = rewriteBody(injected);
+  const bodyBytes = new TextEncoder().encode(rewritten);
+  return new Response(request.method === "HEAD" ? null : bodyBytes, {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": String(bodyBytes.byteLength),
+      "cache-control": MUTABLE_CACHE
+    }
+  });
+}
+
 async function sendDynamicTopicPage(request, assetReader, locale, slug) {
   const topicData = await buildDynamicTopicData(slug, locale || "vi", { assetReader });
   if (!topicData) return null;
@@ -386,31 +431,30 @@ export default {
 
       const shadowingDataMatch = SHADOWING_DATA_RE.exec(url.pathname);
       if (shadowingDataMatch) {
-        const loc = shadowingDataMatch[1] ? `/${shadowingDataMatch[1]}` : "";
-        const slug = shadowingDataMatch[2];
-        return new Response(
-          JSON.stringify({ pageProps: { __N_REDIRECT: `${loc}/lessons/dictation/${slug}`, __N_REDIRECT_STATUS: 307 }, __N_SSP: true }),
-          {
+        const loc = shadowingDataMatch[1] || "vi";
+        const slug = decodeURIComponent(shadowingDataMatch[2]);
+        const fallback = await findLessonDataJsonAsset(assetReader, BUILD_ID, loc, slug);
+        if (fallback) {
+          return sendAssetResponse(request, fallback.response, fallback.assetPath);
+        }
+        const dynamicData = await buildDynamicDictationLessonData(slug, loc, { assetReader });
+        if (dynamicData) {
+          const bodyBytes = new TextEncoder().encode(JSON.stringify(dynamicData));
+          return new Response(request.method === "HEAD" ? null : bodyBytes, {
             status: 200,
             headers: {
               "content-type": "application/json; charset=utf-8",
+              "content-length": String(bodyBytes.byteLength),
               "cache-control": MUTABLE_CACHE
             }
-          }
-        );
+          });
+        }
       }
 
       const shadowingPageMatch = SHADOWING_PAGE_RE.exec(url.pathname);
       if (shadowingPageMatch) {
-        const loc = shadowingPageMatch[1] ? `/${shadowingPageMatch[1]}` : "";
-        const slug = shadowingPageMatch[2];
-        return new Response(null, {
-          status: 302,
-          headers: {
-            Location: `${loc}/lessons/dictation/${slug}`,
-            "cache-control": MUTABLE_CACHE
-          }
-        });
+        const dynamicShadow = await sendDynamicShadowingPage(request, assetReader, shadowingPageMatch[1] || "vi", decodeURIComponent(shadowingPageMatch[2]));
+        if (dynamicShadow) return dynamicShadow;
       }
 
       const dictationDataMatch = DICTATION_DATA_RE.exec(url.pathname);

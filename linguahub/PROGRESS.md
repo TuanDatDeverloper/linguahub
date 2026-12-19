@@ -1,6 +1,6 @@
 # Tiến Độ Dự Án LinguaHub
 
-Cập nhật lần cuối: `2026-12-01` | Lịch sử chi tiết các hạng mục đã hoàn thành: [progress-history.md](./docs/archive/progress-history.md)
+Cập nhật lần cuối: `2026-12-19` | Lịch sử chi tiết các hạng mục đã hoàn thành: [progress-history.md](./docs/archive/progress-history.md)
 
 ## 1. Quyết định kỹ thuật cốt lõi
 
@@ -14,7 +14,7 @@ Cập nhật lần cuối: `2026-12-01` | Lịch sử chi tiết các hạng m�
   - Ép `isPremium = true` ở `AuthProvider`, chuẩn hóa `"is_pro":false`, `"is_free":true` trong API/SSR; vô hiệu hóa `ProBadge`, `QuotaWidget`, `AppBanner`, `ShareBar`, `BaolingoCard` và các modal thanh toán/quảng cáo qua chunk + `stripExternalHtmlBlocks()`.
   - Hợp nhất hạn mức từ vựng tối đa (`10` bộ, `250` nhóm, `8e3` thẻ, `5e3` mục).
 - **Database Supabase PostgreSQL**:
-  - Project ref `kzbostitltwpeddpfhqo`, schema gồm 11 bảng (`profiles`, `public_profiles`, `usernames`, `vocabulary_reviews`, `vocabulary_decks`, `sentence_notes`, `purchased_items`, `notifications`, `daily_activity`, `vocab_learning_progress`, `sentence_reviews`) + trigger `private.sync_public_profile()`, bật RLS đầy đủ theo user JWT.
+  - Project ref `kzbostitltwpeddpfhqo`, schema gồm 24 bảng (`profiles`, `public_profiles`, `usernames`, `vocabulary_reviews`, `vocabulary_decks`, `sentence_notes`, `purchased_items`, `notifications`, `daily_activity`, `vocab_learning_progress`, `sentence_reviews`, `community_lessons`, `community_lesson_sentences`, `lesson_comments`, `story_stats`, `story_favorites`, `story_progress`, `community_chat_messages`, `community_chat_bans`, `friendships`, `private_conversations`, `private_messages`, `user_blocks`, `content_reports`) + triggers `private.sync_public_profile()`, `private.sync_story_favorite_count()` + RPCs `increment_community_lesson_view`, `increment_story_view`, bật RLS đầy đủ theo user JWT.
   - Nạp cấu hình từ `.env` (mẫu `.env.example`, không commit theo `.gitignore`).
 - **Xác thực Email thật & Quy ước Frontend**:
   - Dùng Supabase Auth Email OTP / Magic Link (`/api/auth/email/send-otp`, `verify-otp`, `verify-link`, `session`, `me`, `logout`) qua cookie phiên (`access_token`, `refresh_token`) + Bearer token; vô hiệu hóa đăng nhập mạng xã hội (`POST /api/auth/google` trả `400`).
@@ -36,11 +36,12 @@ Cập nhật lần cuối: `2026-12-01` | Lịch sử chi tiết các hạng m�
   - Cập nhật backend trang chủ ([lib/dashboard-backend.mjs](./lib/dashboard-backend.mjs), [lib/auth-backend.mjs](./lib/auth-backend.mjs), [server.mjs](./server.mjs)) và migration `add_dashboard_activity_and_srs_tables`; đồng bộ `GET /api/lessons/daily` theo dữ liệu bài học thực có, bổ sung `GET /api/missions/feed`, `POST /api/missions/*/submit` (kèm FormData shadowing), `GET /api/friends/status/*` và fallback SSR/`_next/data` cho `/lessons/dictation/[slug]`, `/lessons/shadowing/[slug]`, `/profile/[id]`; seed 12 học viên mẫu + dữ liệu hoạt động/ôn tập cho `Datcline3` và xác minh 10/10 bài học nổi bật + toàn bộ trang đích trả `HTTP 200`.
   - Xây dựng full backend trang Luyện nghe (`/vi/dictation`) và toàn bộ trang đích ([lib/listening-backend.mjs](./lib/listening-backend.mjs), [lib/auth-backend.mjs](./lib/auth-backend.mjs), [server.mjs](./server.mjs), [worker.mjs](./worker.mjs)) + migration `add_listening_community_and_comments_tables` (`community_lessons`, `community_lesson_sentences`, `lesson_comments`, RPC `increment_community_lesson_view`): hỗ trợ tạo bài YouTube thật (`POST /api/community-lessons/from-youtube`, CRUD `/mine`, `/transcript`, `/view`, `/shorts`, `/tags/:slug/lessons`), `GET /api/lessons` động theo chủ đề, bình luận (`/api/lessons/:id/comments`), tra từ điển (`/api/dictionary/*`), và render động 25/25 trang `/topics/[slug]` + 196/196 bài `/lessons/dictation/[slug]` mã hóa AES-GCM chuẩn.
   - Khắc phục triệt để lỗi không phát video trên trang dictation: bổ sung [lib/lesson-media-map.json](./lib/lesson-media-map.json) (174 bài thiếu URL đã xác minh nhúng oEmbed) + cơ chế `searchYoutubeVideoId` fallback ở runtime và chuẩn hóa slug trong [lib/listening-backend.mjs](./lib/listening-backend.mjs), chuyển các bài `audio` thiếu `.mp3` tĩnh sang phát qua YouTube hợp lệ.
+  - Hoàn thiện 100% backend & runtime cho **Shadowing**, **Truyện chêm** và **Chat** (migration `add_stories_chat_friends_tables`, [lib/stories-catalog.json](./lib/stories-catalog.json), [lib/stories-backend.mjs](./lib/stories-backend.mjs), [lib/chat-backend.mjs](./lib/chat-backend.mjs), [pages/lessons/shadowing/[lessonSlug]-6145dffb9c1279a2.js](./public/_next/static/chunks/pages/lessons/shadowing/[lessonSlug]-6145dffb9c1279a2.js), [server.mjs](./server.mjs), [worker.mjs](./worker.mjs)): mở route thật `/lessons/shadowing/[lessonSlug]` (tách tiến độ độc lập với dictation, chấm điểm `compareWords` + `ScoreArc` + `MediaRecorder`/Web Speech API + fallback nhập tay), backend 63 truyện (filter/search/sort/related/view/favorite/progress/comments + thưởng XP/kim cương lần đầu), Community Chat/moderation, Friends và Private Chat/block/report (đã fix lệch đồng hồ client/DB khi đánh dấu đã đọc). Pass `7/7` `node --check`, `19/19` public/SSR, `45/45` E2E 2-user và kiểm thử trình duyệt thật trên cả 5 trang; đã dọn sạch toàn bộ dữ liệu test.
 
 ## 3. Lỗi tồn đọng & Tác vụ đang làm dở
 
-- **Giới hạn hệ thống đã biết**: Chat riêng nhiều người dùng trả dữ liệu mặc định; audio/video YouTube phụ thuộc bên thứ ba.
+- **Giới hạn hệ thống đã biết**: Chat dùng polling HTTP theo chu kỳ của frontend gốc (chưa dùng WebSocket push); audio/video YouTube phụ thuộc bên thứ ba; React hydration warning `#418`/`#423` sẵn có do `stripExternalHtmlBlocks()` cắt khối HTML SSR trước khi hydrate.
 
 ## 4. Kế hoạch các bước tiếp theo
 
-- Tiếp tục bổ sung dữ liệu bài học/từ vựng và nâng cấp chat thời gian thực qua Supabase khi mở rộng tính năng.
+- Deploy bản cập nhật lên Cloudflare Workers (push `main` hoặc `wrangler deploy`) và tiếp tục mở rộng backend cho `/vocabulary`, `/exams/*`, `/games`, `/community` khi cần.
