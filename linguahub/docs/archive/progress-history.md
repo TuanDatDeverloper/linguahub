@@ -174,3 +174,26 @@ Thiết lập đồng bộ icon, favicon, logo và mascot chim cánh cụt cho `
   - `node --check` pass `11/11` file JS/MJS đã sửa.
   - HTTP local (`127.0.0.1:4189`): `18/18` pass (`7/7` trang chính trả `200`, `?v=linguahub3`, giữ `/shadowing`, `0` `href` trỏ tới 3 mục đã gỡ; `8/8` URL bị chặn redirect `302 -> /`; `3/3` `_next/data` trả `__N_REDIRECT: "/"`).
   - `npx wrangler deploy --dry-run`: `Total Upload: 2245.43 KiB / gzip: 522.69 KiB`.
+
+## Giai đoạn: Backend PostgreSQL thật & loại bỏ dữ liệu mock cho Vocabulary (`2026-12-19`)
+
+- **Supabase Migration (`add_vocabulary_backend_tables` trên `kzbostitltwpeddpfhqo`)**:
+  - Tạo bảng `public.vocab_categories`, `public.vocabulary_groups`, `public.vocabulary_cards` (có cột generated `word_lower`), mở rộng `public.vocabulary_decks` (`user_id` nullable, `slug` unique, `category_id`, `thumbnail`, `difficulty`, `locale`, `tags`, `status`, `is_official`, `total_groups`, `total_cards`, `study_count`, `meta`).
+  - Bật RLS đầy đủ với `(SELECT auth.uid())`, thêm indexes tra cứu/FK (`idx_vocabulary_decks_*`, `idx_vocab_learning_progress_*`).
+  - Tạo trigger `private.recalc_vocab_group_and_deck_counts` tự đồng bộ `total_groups` / `total_cards` và RPC `public.increment_vocab_deck_study(p_deck_id text)` (`SECURITY DEFINER`, `set search_path = ''`).
+  - Seed danh mục thật: **`6` categories, `9` decks, `9` groups, `196` cards** (`en`/`vi`, 0 media thiếu trong `public/`, chuẩn thương hiệu `LinguaHub`, `study_count = 0`).
+  - Xóa toàn bộ dữ liệu mock DB (`seed_vocab_%` trong `vocab_learning_progress`, reset `daily_activity.vocabulary = 0` cho `%.student@tuandat.local`).
+- **Dọn fixtures & deck rỗng**:
+  - Xóa `public/api/vocabulary`, `public/api/learning-vocabulary`, `public/api/vocab-battle`, `public/api/leaderboard/monthly.384b9f698b.json`, `public/api/vocab-battle/leaderboard.json` và gỡ `8` entry khỏi `public/api/_fixtures.json`.
+  - Xóa `408` file HTML/JSON của `12` deck rỗng (`ets-toeic`, `high-school-entrance`, `high-school-exam`, `ielts-band-6-7`, `ielts-band-8-9`, `ielts-idioms`, `oxford-3000-b1`, `oxford-3000-b2`, `oxford-5000-b2`, `oxford-5000-c1`, `sat-essential`, `toeic-idioms`), cập nhật metadata `9` deck thật trong `340` file SSR/JSON và gỡ liên kết deck rỗng khỏi `17` file `vocabulary.html`.
+- **Code Backend & SSR**:
+  - Tạo [lib/vocabulary-backend.mjs](../../lib/vocabulary-backend.mjs) (không comment, tương thích Node + Cloudflare Workers): catalog công khai, `user-published`, lookup theo slug/id, groups/cards, quiz 4 đáp án thật, SM-2 (`again|hard|good|easy` & `1..4`, +10 XP/+5 kim cương), master, reset/remove, session current/history, CRUD `/api/user/vocabulary/*` + publish/unpublish + import + search (DB trước, fallback DictionaryAPI/MyMemory), `/api/vocab-battle/leaderboard` trả `[]`.
+  - Nối vào [lib/auth-backend.mjs](../../lib/auth-backend.mjs); dọn stub `/api/learning-vocabulary/*` cũ và 2 helper thừa (`mapVocabRowToCard`, `computeSm2Schedule`) khỏi [lib/dashboard-backend.mjs](../../lib/dashboard-backend.mjs); cập nhật `GET /api/leaderboard/monthly` lọc `vocabulary_cards_completed > 0` khi `sortBy=vocabulary`.
+  - Tạo chunk còn thiếu [pages/my-vocabulary/[id]-bc73a0cad0f9790a.js](../../public/_next/static/chunks/pages/my-vocabulary/[id]-bc73a0cad0f9790a.js) (chunk ID `9941`).
+  - Cập nhật [server.mjs](../../server.mjs) & [worker.mjs](../../worker.mjs) phục vụ động SSR và `_next/data` cho `/vocabulary/[slug]` (bỏ qua slug reserved) và `/my-vocabulary/[id]` (fix regex khớp `crossorigin=""` trên `__NEXT_DATA__` và thẻ script của `vi/my-vocabulary.html`).
+- **Kiểm thử & dọn dẹp**:
+  - `node --check` pass `6/6` file (`server.mjs`, `worker.mjs`, `lib/vocabulary-backend.mjs`, `lib/auth-backend.mjs`, `lib/dashboard-backend.mjs`, `pages/my-vocabulary/[id]-bc73a0cad0f9790a.js`).
+  - Public API + SSR + `_next/data` + auth guard + hygiene: **`20/20` PASS** (9 decks, 6 cats, 24 cards/quiz 4 options, 0 `parroto.app`, 0 mock leaderboard, `ets-toeic` trả `404`, `/vi/my-vocabulary/test-id` tải đủ chunk `470`/`8433`/`2189`/`6974`/`%5Bid%5D`).
+  - Authenticated E2E (user tạm, đã xóa sạch sau khi test): **`27/27` PASS** (create/list deck, group, card, import, trigger count, search, publish, user-published, SSR deck user, `_next/data`, study RPC, SM-2 `good`/`again`, due, master, stats, groups-progress, cards, session current/history, reset group, unpublish, delete).
+  - `npx wrangler deploy --dry-run`: `Total Upload: 2315.47 KiB / gzip: 533.68 KiB` (exit 0).
+  - Đã xóa sạch user test + file SQL tạm trong `scratch/`; trạng thái DB cuối: `cats=6, decks=9, groups=9, cards=196, sum_deck_cards=196, sum_study_count=0, temp_user_left=0`.

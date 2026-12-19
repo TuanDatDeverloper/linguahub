@@ -245,79 +245,6 @@ export async function applyProfileRewards(userClient, profile, opts, helpers) {
   };
 }
 
-function mapVocabRowToCard(row) {
-  const payload = row.card_payload && typeof row.card_payload === "object" ? row.card_payload : {};
-  const dict = payload.dictionary && typeof payload.dictionary === "object" ? payload.dictionary : {};
-  const vc = payload.vocabularyCard && typeof payload.vocabularyCard === "object" ? payload.vocabularyCard : {};
-  const word = row.word || payload.word || vc.word || dict.word || "";
-  const explanation = payload.explanation || vc.explanation || dict.explanation || payload.meaning || { vi: payload.translation?.vi || "", en: "" };
-  const translation = payload.translation || vc.translation || dict.translation || { vi: typeof payload.meaning === "string" ? payload.meaning : "", en: word };
-  const phonetics = payload.phonetics || vc.phonetics || dict.phonetics || (payload.phonetic ? [payload.phonetic] : []);
-  const example = payload.example || vc.example || dict.example || null;
-  return {
-    _id: row.card_id || row.id,
-    card_id: row.card_id || row.id,
-    word,
-    explanation,
-    type: payload.type || vc.type || dict.type || payload.part_of_speech || "noun",
-    phonetics,
-    group_name: payload.group_name || payload.group || "",
-    group_id: row.group_id || payload.group_id || null,
-    deck_id: row.deck_id || payload.deck_id || null,
-    example,
-    translation,
-    image_url: payload.image_url || vc.image_url || null,
-    state: row.state || "learning",
-    next_review_at: row.next_review_at || row.created_at
-  };
-}
-
-function computeSm2Schedule(existing, rating) {
-  const r = Math.max(1, Math.min(4, Number(rating) || 3));
-  let ease = Number(existing?.ease_factor || 2.5);
-  let reps = Number(existing?.repetitions || 0);
-  let interval = Number(existing?.interval_days || 0);
-  let state = existing?.state || "learning";
-
-  let nextReviewMs = Date.now();
-  if (r === 1) {
-    reps = 0;
-    interval = 0;
-    ease = Math.max(1.3, ease - 0.2);
-    state = "learning";
-    nextReviewMs += 10 * 60 * 1000;
-  } else if (r === 2) {
-    reps = Math.max(1, reps);
-    interval = Math.max(1, interval > 0 ? Math.round(interval * 1.2) : 1);
-    ease = Math.max(1.3, ease - 0.15);
-    state = interval >= 7 ? "reviewing" : "learning";
-    nextReviewMs += interval * 86400000;
-  } else if (r === 3) {
-    reps += 1;
-    if (reps === 1) interval = 1;
-    else if (reps === 2) interval = 3;
-    else interval = Math.max(1, Math.round(interval * ease));
-    state = interval >= 21 ? "mastered" : interval >= 3 ? "reviewing" : "learning";
-    nextReviewMs += interval * 86400000;
-  } else {
-    reps += 1;
-    ease = Math.min(3.0, ease + 0.15);
-    if (reps === 1) interval = 4;
-    else interval = Math.max(4, Math.round(interval * ease * 1.3));
-    state = interval >= 21 ? "mastered" : "reviewing";
-    nextReviewMs += interval * 86400000;
-  }
-
-  return {
-    ease_factor: Number(ease.toFixed(2)),
-    repetitions: reps,
-    interval_days: interval,
-    state,
-    next_review_at: new Date(nextReviewMs).toISOString(),
-    isCorrect: r >= 2
-  };
-}
-
 function formatLeaderboardUser(profileRow) {
   return {
     uid: profileRow.id,
@@ -1119,400 +1046,6 @@ export async function handleDashboardApi(ctx) {
     return true;
   }
 
-  if (pathname === "/api/learning-vocabulary/stats" && method === "GET") {
-    const resolved = await resolveSession(req);
-    if (!resolved) {
-      sendJson(req, res, 200, {
-        status: "success",
-        message: "OK",
-        data: {
-          total_cards: 0,
-          new_cards: 0,
-          learning_cards: 0,
-          reviewing_cards: 0,
-          review_cards: 0,
-          mastered_cards: 0,
-          due_cards: 0,
-          due_today: 0,
-          total_reviews: 0,
-          accuracy: 0,
-          today_learned: 0,
-          today_reviewed: 0,
-          streak_days: 0
-        }
-      });
-      return true;
-    }
-
-    const tz = getTimezone(req, null);
-    const todayStr = isoDateInTimezone(tz, 0);
-    const nowIso = new Date().toISOString();
-
-    const [{ data: progressRows }, { data: savedRows }] = await Promise.all([
-      resolved.userClient
-        .from("vocab_learning_progress")
-        .select("*")
-        .eq("user_id", resolved.profile.id),
-      resolved.userClient
-        .from("vocabulary_reviews")
-        .select("id")
-        .eq("user_id", resolved.profile.id)
-    ]);
-
-    const rows = progressRows || [];
-    const trackedIds = new Set(rows.map((r) => r.card_id));
-    const unsyncedSavedCount = (savedRows || []).filter((r) => !trackedIds.has(r.id)).length;
-
-    let learningCards = 0;
-    let reviewingCards = 0;
-    let masteredCards = 0;
-    let dueCards = unsyncedSavedCount;
-    let totalReviews = 0;
-    let correctReviews = 0;
-    let todayLearned = 0;
-    let todayReviewed = 0;
-
-    for (const r of rows) {
-      if (r.state === "mastered") masteredCards += 1;
-      else if (r.state === "reviewing") reviewingCards += 1;
-      else learningCards += 1;
-
-      if (!r.next_review_at || r.next_review_at <= nowIso) dueCards += 1;
-      totalReviews += Number(r.total_reviews || 0);
-      correctReviews += Number(r.correct_reviews || 0);
-      if (typeof r.created_at === "string" && r.created_at.slice(0, 10) === todayStr) todayLearned += 1;
-      if (typeof r.last_reviewed_at === "string" && r.last_reviewed_at.slice(0, 10) === todayStr) todayReviewed += 1;
-    }
-
-    const totalCards = rows.length + unsyncedSavedCount;
-    const accuracy = totalReviews > 0 ? Math.round((correctReviews / totalReviews) * 100) : 0;
-
-    sendJson(
-      req,
-      res,
-      200,
-      {
-        status: "success",
-        message: "OK",
-        data: {
-          total_cards: totalCards,
-          new_cards: unsyncedSavedCount,
-          learning_cards: learningCards,
-          reviewing_cards: reviewingCards,
-          review_cards: reviewingCards,
-          mastered_cards: masteredCards,
-          due_cards: dueCards,
-          due_today: dueCards,
-          total_reviews: totalReviews,
-          accuracy,
-          today_learned: todayLearned,
-          today_reviewed: todayReviewed,
-          streak_days: resolved.profile.current_streak || 0
-        }
-      },
-      cookieHeaders(resolved)
-    );
-    return true;
-  }
-
-  if ((pathname === "/api/learning-vocabulary/cards/due" || pathname === "/api/learning-vocabulary/enc/due") && method === "GET") {
-    const resolved = await resolveSession(req);
-    const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit") || 100)));
-    if (!resolved) {
-      sendJson(req, res, 200, {
-        status: "success",
-        message: "OK",
-        data: { count: 0, cards: [], total: 0, items: [], pagination: { page: 1, limit, total: 0, totalPages: 1 } }
-      });
-      return true;
-    }
-
-    const nowIso = new Date().toISOString();
-    const [{ data: dueRows }, { data: savedRows }] = await Promise.all([
-      resolved.userClient
-        .from("vocab_learning_progress")
-        .select("*")
-        .eq("user_id", resolved.profile.id)
-        .lte("next_review_at", nowIso)
-        .order("next_review_at", { ascending: true })
-        .limit(limit),
-      resolved.userClient
-        .from("vocabulary_reviews")
-        .select("*")
-        .eq("user_id", resolved.profile.id)
-        .order("created_at", { ascending: false })
-        .limit(limit)
-    ]);
-
-    const cards = (dueRows || []).map(mapVocabRowToCard);
-    const seen = new Set(cards.map((c) => c.card_id));
-    for (const sr of savedRows || []) {
-      if (cards.length >= limit) break;
-      if (seen.has(sr.id)) continue;
-      seen.add(sr.id);
-      cards.push(
-        mapVocabRowToCard({
-          card_id: sr.id,
-          word: sr.word,
-          card_payload: sr.payload,
-          state: "new",
-          next_review_at: sr.created_at
-        })
-      );
-    }
-
-    const total = cards.length;
-    sendJson(
-      req,
-      res,
-      200,
-      {
-        status: "success",
-        message: "OK",
-        data: {
-          count: total,
-          cards,
-          total,
-          items: cards,
-          pagination: { page: 1, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) }
-        }
-      },
-      cookieHeaders(resolved)
-    );
-    return true;
-  }
-
-  if (pathname === "/api/learning-vocabulary/submit" && method === "POST") {
-    const resolved = await requireAuth(req, res);
-    if (!resolved) return true;
-    const rawBody = await parseJsonBody(req);
-    if (!rawBody) {
-      sendJson(req, res, 400, { status: "error", message: "Invalid JSON body", data: null });
-      return true;
-    }
-    const body = decodeProtectedPayload(rawBody);
-    const cardId = String(body.cardId || body.card_id || "").trim();
-    if (!cardId) {
-      sendJson(req, res, 400, { status: "error", message: "cardId is required", data: null });
-      return true;
-    }
-    const tz = getTimezone(req, body);
-
-    const { data: existing } = await resolved.userClient
-      .from("vocab_learning_progress")
-      .select("*")
-      .eq("user_id", resolved.profile.id)
-      .eq("card_id", cardId)
-      .maybeSingle();
-
-    let fallbackPayload = body.card && typeof body.card === "object" ? body.card : existing?.card_payload || {};
-    let fallbackWord = body.word || existing?.word || fallbackPayload.word || "";
-    if (!existing && cardId.startsWith("vr_")) {
-      const { data: vr } = await resolved.userClient
-        .from("vocabulary_reviews")
-        .select("*")
-        .eq("user_id", resolved.profile.id)
-        .eq("id", cardId)
-        .maybeSingle();
-      if (vr) {
-        fallbackPayload = vr.payload || fallbackPayload;
-        fallbackWord = vr.word || fallbackWord;
-      }
-    }
-
-    const sm2 = computeSm2Schedule(existing, body.rating);
-    const nowIso = new Date().toISOString();
-    const totalReviews = Number(existing?.total_reviews || 0) + 1;
-    const correctReviews = Number(existing?.correct_reviews || 0) + (sm2.isCorrect ? 1 : 0);
-
-    await resolved.userClient
-      .from("vocab_learning_progress")
-      .upsert(
-        {
-          user_id: resolved.profile.id,
-          card_id: cardId,
-          deck_id: body.deckId || body.deck_id || existing?.deck_id || null,
-          group_id: body.groupId || body.group_id || existing?.group_id || null,
-          word: fallbackWord,
-          card_payload: fallbackPayload,
-          state: sm2.state,
-          ease_factor: sm2.ease_factor,
-          interval_days: sm2.interval_days,
-          repetitions: sm2.repetitions,
-          next_review_at: sm2.next_review_at,
-          last_reviewed_at: nowIso,
-          total_reviews: totalReviews,
-          correct_reviews: correctReviews,
-          updated_at: nowIso
-        },
-        { onConflict: "user_id,card_id" }
-      );
-
-    const reward = await applyProfileRewards(
-      resolved.userClient,
-      resolved.profile,
-      {
-        xpDelta: 10,
-        diamondsDelta: 5,
-        activityType: "vocabulary",
-        activityCount: 1,
-        tz,
-        autoMissionType: "vocabulary"
-      },
-      helpers
-    );
-
-    sendJson(
-      req,
-      res,
-      200,
-      {
-        status: "success",
-        message: "OK",
-        data: {
-          success: true,
-          diamonds_earned: reward.diamondsEarned,
-          xp_earned: reward.xpEarned,
-          level_state: reward.levelState,
-          next_review_at: sm2.next_review_at,
-          state: sm2.state
-        }
-      },
-      cookieHeaders(resolved)
-    );
-    return true;
-  }
-
-  if (pathname === "/api/learning-vocabulary/session/current" && method === "GET") {
-    const resolved = await resolveSession(req);
-    const current = resolved?.profile?.learning_sessions?.vocab_session || null;
-    sendJson(req, res, 200, { status: "success", message: "OK", data: current }, cookieHeaders(resolved));
-    return true;
-  }
-
-  if (pathname === "/api/learning-vocabulary/session/history" && method === "GET") {
-    const resolved = await resolveSession(req);
-    const sessions = Array.isArray(resolved?.profile?.learning_sessions?.vocab_session_history)
-      ? resolved.profile.learning_sessions.vocab_session_history
-      : [];
-    sendJson(req, res, 200, { status: "success", message: "OK", data: { sessions } }, cookieHeaders(resolved));
-    return true;
-  }
-
-  if (pathname === "/api/learning-vocabulary/session/start" && method === "POST") {
-    const resolved = await resolveSession(req);
-    const body = await parseJsonBody(req);
-    const session = {
-      _id: "vs_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12),
-      deckId: body?.deckId || body?.deck_id || null,
-      groupId: body?.groupId || body?.group_id || null,
-      deck: body?.deck || (body?.deckId ? { _id: body.deckId, name: body.deckName || "Vocabulary Deck", thumbnail: body.thumbnail || null } : null),
-      cards: Array.isArray(body?.cards) ? body.cards : [],
-      status: "in_progress",
-      startedAt: new Date().toISOString()
-    };
-    if (resolved) {
-      const ls = resolved.profile.learning_sessions || { total_seconds: 0 };
-      const history = Array.isArray(ls.vocab_session_history) ? [...ls.vocab_session_history] : [];
-      history.unshift(session);
-      await resolved.userClient
-        .from("profiles")
-        .update({
-          learning_sessions: {
-            ...ls,
-            vocab_session: session,
-            vocab_session_history: history.slice(0, 20)
-          },
-          updated_at: new Date().toISOString()
-        })
-        .eq("id", resolved.profile.id);
-    }
-    sendJson(req, res, 200, { status: "success", message: "OK", data: { session } }, cookieHeaders(resolved));
-    return true;
-  }
-
-  if (pathname.startsWith("/api/learning-vocabulary/card/") && (method === "DELETE" || method === "PUT")) {
-    const resolved = await requireAuth(req, res);
-    if (!resolved) return true;
-    const rest = decodeURIComponent(pathname.slice("/api/learning-vocabulary/card/".length));
-    if (method === "DELETE") {
-      await resolved.userClient
-        .from("vocab_learning_progress")
-        .delete()
-        .eq("user_id", resolved.profile.id)
-        .eq("card_id", rest);
-      sendJson(req, res, 200, { status: "success", message: "Deleted", data: { deleted: true } }, cookieHeaders(resolved));
-      return true;
-    }
-    if (rest.endsWith("/master")) {
-      const cardId = rest.slice(0, -"/master".length);
-      await resolved.userClient
-        .from("vocab_learning_progress")
-        .update({
-          state: "mastered",
-          interval_days: 30,
-          next_review_at: new Date(Date.now() + 30 * 86400000).toISOString(),
-          updated_at: new Date().toISOString()
-        })
-        .eq("user_id", resolved.profile.id)
-        .eq("card_id", cardId);
-      sendJson(req, res, 200, { status: "success", message: "Mastered", data: { mastered: true } }, cookieHeaders(resolved));
-      return true;
-    }
-  }
-
-  if (pathname.startsWith("/api/learning-vocabulary/deck/") && method === "DELETE") {
-    const resolved = await requireAuth(req, res);
-    if (!resolved) return true;
-    const deckId = decodeURIComponent(pathname.slice("/api/learning-vocabulary/deck/".length));
-    await resolved.userClient
-      .from("vocab_learning_progress")
-      .delete()
-      .eq("user_id", resolved.profile.id)
-      .eq("deck_id", deckId);
-    sendJson(req, res, 200, { status: "success", message: "Deleted", data: { deleted: true } }, cookieHeaders(resolved));
-    return true;
-  }
-
-  if (pathname === "/api/learning-vocabulary/cards/remove" && method === "POST") {
-    const resolved = await requireAuth(req, res);
-    if (!resolved) return true;
-    const body = await parseJsonBody(req);
-    const cardIds = Array.isArray(body?.cardIds) ? body.cardIds.map(String) : [];
-    if (cardIds.length) {
-      await resolved.userClient
-        .from("vocab_learning_progress")
-        .delete()
-        .eq("user_id", resolved.profile.id)
-        .in("card_id", cardIds);
-    }
-    sendJson(req, res, 200, { status: "success", message: "Removed", data: { removed: cardIds.length } }, cookieHeaders(resolved));
-    return true;
-  }
-
-  if (pathname === "/api/learning-vocabulary/cards/reset" && method === "POST") {
-    const resolved = await requireAuth(req, res);
-    if (!resolved) return true;
-    const body = await parseJsonBody(req);
-    const cardIds = Array.isArray(body?.cardIds) ? body.cardIds.map(String) : [];
-    if (cardIds.length) {
-      await resolved.userClient
-        .from("vocab_learning_progress")
-        .update({
-          state: "learning",
-          ease_factor: 2.5,
-          interval_days: 0,
-          repetitions: 0,
-          next_review_at: new Date().toISOString(),
-          updated_at: new Date().toISOString()
-        })
-        .eq("user_id", resolved.profile.id)
-        .in("card_id", cardIds);
-    }
-    sendJson(req, res, 200, { status: "success", message: "Reset", data: { reset: cardIds.length } }, cookieHeaders(resolved));
-    return true;
-  }
-
   if (pathname === "/api/leaderboard/home" && method === "GET") {
     const period = url.searchParams.get("period") === "monthly" ? "monthly" : "weekly";
     const metric = url.searchParams.get("metric") === "diamonds_earned" ? "diamonds_earned" : "active_time";
@@ -1657,7 +1190,7 @@ export async function handleDashboardApi(ctx) {
       aggMap.set(row.user_id, prev);
     }
 
-    const leaderboard = (profiles || [])
+    const rankedAll = (profiles || [])
       .map((p) => {
         const agg = aggMap.get(p.id) || { sentences: 0, vocabulary: 0, activeTime: 0 };
         const shadowCount = Number(p.stats?.shadowing_stats?.total_sentences || 0);
@@ -1672,13 +1205,36 @@ export async function handleDashboardApi(ctx) {
           dictation_level: Math.max(0, overallCount - shadowCount)
         };
       })
+      .filter((entry) => sortBy !== "vocabulary" || entry.vocabulary_cards_completed > 0)
       .sort((a, b) => {
         if (sortBy === "vocabulary") {
           return (b.vocabulary_cards_completed - a.vocabulary_cards_completed) || (b.active_time - a.active_time);
         }
         return (b.sentences_completed - a.sentences_completed) || (b.active_time - a.active_time);
-      })
-      .slice(0, 50);
+      });
+
+    let userRank = null;
+    let userStats = null;
+    if (resolved?.profile) {
+      const idx = rankedAll.findIndex((r) => r.user_id === resolved.profile.id);
+      if (idx >= 0) {
+        userRank = idx + 1;
+        userStats = {
+          sentences_completed: rankedAll[idx].sentences_completed,
+          vocabulary_cards_completed: rankedAll[idx].vocabulary_cards_completed,
+          active_time: rankedAll[idx].active_time
+        };
+      } else {
+        const agg = aggMap.get(resolved.profile.id) || { sentences: 0, vocabulary: 0, activeTime: 0 };
+        userStats = {
+          sentences_completed: agg.sentences,
+          vocabulary_cards_completed: agg.vocabulary,
+          active_time: agg.activeTime
+        };
+      }
+    }
+
+    const leaderboard = rankedAll.slice(0, 50);
 
     sendJson(
       req,
@@ -1690,6 +1246,8 @@ export async function handleDashboardApi(ctx) {
         data: {
           month: monthParam,
           leaderboard,
+          user_rank: userRank,
+          user_stats: userStats,
           updated_at: Math.floor(Date.now() / 1000)
         }
       },

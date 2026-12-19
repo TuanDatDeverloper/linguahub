@@ -16,6 +16,7 @@ import {
 import { handleListeningApi } from "./listening-backend.mjs";
 import { handleStoriesApi } from "./stories-backend.mjs";
 import { handleChatApi } from "./chat-backend.mjs";
+import { handleVocabularyApi } from "./vocabulary-backend.mjs";
 
 const DEFAULT_AVATAR = "/assets/images/favicon/logo.png";
 const DAILY_CHECKIN_REWARD = 50;
@@ -1523,76 +1524,6 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
     return true;
   }
 
-  if (pathname === "/api/user/vocabulary/decks" && method === "GET") {
-    const resolved = await requireAuth(req, res);
-    if (!resolved) return true;
-    const { data, error } = await resolved.userClient
-      .from("vocabulary_decks")
-      .select("*")
-      .eq("user_id", resolved.profile.id)
-      .order("created_at", { ascending: false });
-    if (error) {
-      sendJson(req, res, 500, { status: "error", message: error.message, data: null });
-      return true;
-    }
-    const decks = (data || []).map((row) => ({
-      _id: row.id,
-      name: row.name,
-      description: row.description,
-      is_public: row.is_public,
-      groups: row.groups || [],
-      createdAt: row.created_at,
-      updatedAt: row.updated_at
-    }));
-    sendJson(req, res, 200, { status: "success", message: "OK", data: { decks, items: decks } }, cookieHeaders(resolved));
-    return true;
-  }
-
-  if (pathname === "/api/user/vocabulary/decks" && method === "POST") {
-    const resolved = await requireAuth(req, res);
-    if (!resolved) return true;
-    const body = await parseJsonBody(req);
-    if (!body) {
-      sendJson(req, res, 400, { status: "error", message: "Invalid JSON body", data: null });
-      return true;
-    }
-    const id = "deck_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
-    const { data, error } = await resolved.userClient
-      .from("vocabulary_decks")
-      .insert({
-        id,
-        user_id: resolved.profile.id,
-        name: body.name || "Untitled Deck",
-        description: body.description || "",
-        is_public: false,
-        groups: []
-      })
-      .select("*")
-      .single();
-    if (error) {
-      sendJson(req, res, 400, { status: "error", message: error.message, data: null });
-      return true;
-    }
-    const deck = {
-      _id: data.id,
-      name: data.name,
-      description: data.description,
-      is_public: data.is_public,
-      groups: data.groups || [],
-      createdAt: data.created_at,
-      updatedAt: data.updated_at
-    };
-    sendJson(req, res, 200, { status: "success", message: "Created", data: deck }, cookieHeaders(resolved));
-    return true;
-  }
-
-  if (pathname.startsWith("/api/user/vocabulary/")) {
-    const resolved = await requireAuth(req, res);
-    if (!resolved) return true;
-    sendJson(req, res, 200, { status: "success", message: "OK", data: method === "GET" ? [] : {} }, cookieHeaders(resolved));
-    return true;
-  }
-
   if (pathname === "/api/wallet" && method === "GET") {
     const resolved = await requireAuth(req, res);
     if (!resolved) return true;
@@ -1731,6 +1662,38 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
     );
     return true;
   }
+
+  const vocabHandled = await handleVocabularyApi(req, res, url, {
+    req,
+    res,
+    url,
+    method,
+    pathname,
+    dataDir,
+    publicDir,
+    assetReader,
+    helpers: {
+      sendJson,
+      requireAuth,
+      resolveSession,
+      parseJsonBody,
+      cookieHeaders,
+      getTimezone,
+      rewardHelpers: {
+        sendJson,
+        requireAuth,
+        resolveSession,
+        parseJsonBody,
+        cookieHeaders,
+        isoDateInTimezone,
+        getTimezone,
+        isValidMissionsPayload,
+        createDefaultMissions,
+        normalizeProfileRow
+      }
+    }
+  });
+  if (vocabHandled) return true;
 
   const dashboardHandled = await handleDashboardApi({
     req,
@@ -2143,24 +2106,6 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
         .eq("id", resolved.profile.id);
     }
     sendJson(req, res, 200, { status: "success", message: "OK", data: { ended: true } }, cookieHeaders(resolved));
-    return true;
-  }
-
-  if (pathname.startsWith("/api/learning-vocabulary/groups-progress/") && method === "GET") {
-    sendJson(req, res, 200, {
-      status: "success",
-      message: "OK",
-      data: { groups: [] }
-    });
-    return true;
-  }
-
-  if ((pathname === "/api/learning-vocabulary/cards/new" || pathname === "/api/learning-vocabulary/cards" || pathname === "/api/learning-vocabulary/enc/new") && method === "GET") {
-    sendJson(req, res, 200, {
-      status: "success",
-      message: "OK",
-      data: { cards: [], words: [], items: [], total: 0, pagination: { page: 1, limit: 20, total: 0, totalPages: 1 } }
-    });
     return true;
   }
 

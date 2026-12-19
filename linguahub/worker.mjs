@@ -8,6 +8,7 @@ import {
   buildDynamicTopicData,
   resolveCommunityLessonRedirectSlug
 } from "./lib/listening-backend.mjs";
+import { buildDynamicVocabularyDeckData } from "./lib/vocabulary-backend.mjs";
 
 const MUTABLE_CACHE = "no-cache";
 const BUILD_ID = "5yvq-OgoPecVqxR6LR8-B";
@@ -22,6 +23,25 @@ const DICTATION_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:([a-z]{2}|zh-CN|zh-TW)\/)
 const DICTATION_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?lessons\/dictation\/([^/]+)\/?$/i;
 const TOPIC_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?topics\/([^/]+)\.json$/i;
 const TOPIC_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?topics\/([^/]+)\/?$/i;
+const VOCAB_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?vocabulary\/([^/]+)\.json$/i;
+const VOCAB_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?vocabulary\/([^/]+)\/?$/i;
+const MY_VOCAB_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?my-vocabulary\/([^/]+)\.json$/i;
+const MY_VOCAB_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?my-vocabulary\/([^/]+)\/?$/i;
+const RESERVED_VOCAB_SLUGS = new Set([
+  "cards",
+  "review",
+  "published",
+  "bridge-builder",
+  "bubble-pop",
+  "fruit-toss",
+  "quiz-meteor",
+  "sky-runner",
+  "spelling-bee",
+  "typing-game",
+  "word-guess",
+  "word-match",
+  "word-rain"
+]);
 const COMMUNITY_LESSON_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?community-lessons\/([^/]+)(?:\/(edit))?\/?$/i;
 const PROFILE_SUB_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?profile\/[^/]+\/?$/i;
 const FALLBACK_LOCALE_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:ar|de|el|es|id|ja|ko|ms|pt|ru|th|tr|uk|zh-CN|zh-TW)\/(.+)$/i;
@@ -322,6 +342,96 @@ async function sendDynamicTopicPage(request, assetReader, locale, slug) {
   });
 }
 
+async function buildMyVocabDataPayload(assetReader, locale) {
+  const localesToTry = Array.from(new Set([locale, "vi", "en"].filter(Boolean)));
+  for (const loc of localesToTry) {
+    const raw = await assetReader.readPublicText(`_next/data/${BUILD_ID}/${loc}/my-vocabulary.json`);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        return { pageProps: { ...(parsed?.pageProps || {}) }, __N_SSP: true };
+      } catch {
+      }
+    }
+  }
+  return { pageProps: {}, __N_SSP: true };
+}
+
+async function sendDynamicVocabularyPage(request, assetReader, locale, slug) {
+  const vocabData = await buildDynamicVocabularyDeckData(slug, locale || "vi", request, { assetReader });
+  if (!vocabData) return null;
+  const templateRes = await assetReader.fetchAsset("vi/vocabulary/common-1000.html", "GET");
+  if (!templateRes.ok) return null;
+
+  const templateHtml = await templateRes.text();
+  const nextDataMatch = /(<script id="__NEXT_DATA__" type="application\/json">)([\s\S]*?)(<\/script>)/.exec(templateHtml);
+  if (!nextDataMatch) return null;
+
+  const nextData = JSON.parse(nextDataMatch[2]);
+  nextData.props = { ...(nextData.props || {}), pageProps: vocabData.pageProps || {} };
+  nextData.query = { slug };
+  nextData.locale = locale || "vi";
+
+  const injected = templateHtml.replace(
+    nextDataMatch[0],
+    `${nextDataMatch[1]}${JSON.stringify(nextData)}${nextDataMatch[3]}`
+  );
+  const rewritten = rewriteBody(injected);
+  const bodyBytes = new TextEncoder().encode(rewritten);
+  return new Response(request.method === "HEAD" ? null : bodyBytes, {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": String(bodyBytes.byteLength),
+      "cache-control": MUTABLE_CACHE
+    }
+  });
+}
+
+async function sendDynamicMyVocabularyDetailPage(request, assetReader, locale, id) {
+  const loc = locale === "en" ? "en" : "vi";
+  let templateRes = await assetReader.fetchAsset(`${loc}/my-vocabulary.html`, "GET");
+  if (!templateRes.ok && loc !== "vi") {
+    templateRes = await assetReader.fetchAsset("vi/my-vocabulary.html", "GET");
+  }
+  if (!templateRes.ok) return null;
+
+  const templateHtml = await templateRes.text();
+  const nextDataMatch = /(<script id="__NEXT_DATA__" type="application\/json"[^>]*>)([\s\S]*?)(<\/script>)/.exec(templateHtml);
+  if (!nextDataMatch) return null;
+
+  const nextData = JSON.parse(nextDataMatch[2]);
+  nextData.page = "/my-vocabulary/[id]";
+  nextData.query = { id };
+  nextData.locale = locale || "vi";
+
+  let injected = templateHtml.replace(
+    nextDataMatch[0],
+    `${nextDataMatch[1]}${JSON.stringify(nextData)}${nextDataMatch[3]}`
+  );
+  const detailScripts =
+    '<script src="/_next/static/chunks/470-d5d834a042ca0541.js" defer=""></script>' +
+    '<script src="/_next/static/chunks/8433-a492ea69acf4e208.js" defer=""></script>' +
+    '<script src="/_next/static/chunks/2189-4fe1fa23085f5ad2.js" defer=""></script>' +
+    '<script src="/_next/static/chunks/6974-0a132f4da287f64b.js" defer=""></script>' +
+    '<script src="/_next/static/chunks/pages/my-vocabulary/%5Bid%5D-bc73a0cad0f9790a.js" defer=""></script>';
+  injected = injected.replace(
+    /<script src="\/_next\/static\/chunks\/pages\/my-vocabulary-8b194174d7f50f96\.js(?:\?v=[^"]*)?"[^>]*><\/script>/,
+    detailScripts
+  );
+
+  const rewritten = rewriteBody(injected);
+  const bodyBytes = new TextEncoder().encode(rewritten);
+  return new Response(request.method === "HEAD" ? null : bodyBytes, {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": String(bodyBytes.byteLength),
+      "cache-control": MUTABLE_CACHE
+    }
+  });
+}
+
 async function handleApi(request, url, assetReader) {
   const method = request.method ?? "GET";
   if (BLOCKED_BILLING_API_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(prefix + "/"))) {
@@ -505,6 +615,43 @@ export default {
         }
       }
 
+      const vocabDataMatch = VOCAB_DATA_RE.exec(url.pathname);
+      if (vocabDataMatch) {
+        const slug = decodeURIComponent(vocabDataMatch[3]);
+        if (!RESERVED_VOCAB_SLUGS.has(slug.toLowerCase())) {
+          const exact = await resolveStaticAsset(env, url.origin, url.pathname, request.method);
+          if (exact) {
+            return sendAssetResponse(request, exact.response, exact.assetPath);
+          }
+          const dynamicVocab = await buildDynamicVocabularyDeckData(slug, vocabDataMatch[2] || "vi", request, { assetReader });
+          if (dynamicVocab) {
+            const bodyBytes = new TextEncoder().encode(JSON.stringify(dynamicVocab));
+            return new Response(request.method === "HEAD" ? null : bodyBytes, {
+              status: 200,
+              headers: {
+                "content-type": "application/json; charset=utf-8",
+                "content-length": String(bodyBytes.byteLength),
+                "cache-control": MUTABLE_CACHE
+              }
+            });
+          }
+        }
+      }
+
+      const myVocabDataMatch = MY_VOCAB_DATA_RE.exec(url.pathname);
+      if (myVocabDataMatch) {
+        const data = await buildMyVocabDataPayload(assetReader, myVocabDataMatch[2] || "vi");
+        const bodyBytes = new TextEncoder().encode(JSON.stringify(data));
+        return new Response(request.method === "HEAD" ? null : bodyBytes, {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "content-length": String(bodyBytes.byteLength),
+            "cache-control": MUTABLE_CACHE
+          }
+        });
+      }
+
       if (url.pathname === "/cdn-cgi/rum") {
         return new Response(null, { status: 204 });
       }
@@ -568,6 +715,21 @@ export default {
       if (topicPageMatch) {
         const dynamicTopicPage = await sendDynamicTopicPage(request, assetReader, topicPageMatch[1] || "vi", decodeURIComponent(topicPageMatch[2]));
         if (dynamicTopicPage) return dynamicTopicPage;
+      }
+
+      const vocabPageMatch = VOCAB_PAGE_RE.exec(url.pathname);
+      if (vocabPageMatch) {
+        const slug = decodeURIComponent(vocabPageMatch[2]);
+        if (!RESERVED_VOCAB_SLUGS.has(slug.toLowerCase())) {
+          const dynamicVocabPage = await sendDynamicVocabularyPage(request, assetReader, vocabPageMatch[1] || "vi", slug);
+          if (dynamicVocabPage) return dynamicVocabPage;
+        }
+      }
+
+      const myVocabPageMatch = MY_VOCAB_PAGE_RE.exec(url.pathname);
+      if (myVocabPageMatch) {
+        const dynamicMyVocabPage = await sendDynamicMyVocabularyDetailPage(request, assetReader, myVocabPageMatch[1] || "vi", decodeURIComponent(myVocabPageMatch[2]));
+        if (dynamicMyVocabPage) return dynamicMyVocabPage;
       }
 
       const commLessonMatch = COMMUNITY_LESSON_PAGE_RE.exec(url.pathname);
