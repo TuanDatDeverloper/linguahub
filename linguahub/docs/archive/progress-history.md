@@ -141,3 +141,20 @@ Thiết lập đồng bộ icon, favicon, logo và mascot chim cánh cụt cho `
   - Bake sẵn `184/212` transcript thật vào `lib/lesson-transcripts.json` (`821 KB` JSON, tổng upload Worker `2244.77 KiB / gzip 523.14 KiB`), đồng bộ `resolvedUrl` theo `baked.videoId` để video khớp chính xác lời thoại (kết hợp `12` bài tĩnh = `196/224` bài có lời thoại thật tức thì không tốn mạng runtime).
   - `28` bài còn lại hiện chưa có phụ đề tiếng Anh từ video gốc trên YouTube (để lại danh sách trong log kiểm tra, vẫn hoạt động qua fallback runtime khi YouTube bổ sung hoặc thay URL).
 - **Deploy**: commit `3508cc5` (parser fix, run `50504535511` pass `23s`) + commit bake `lib/lesson-transcripts.json`.
+
+## Giai đoạn: Gỡ bỏ 28 bài thiếu phụ đề tiếng Anh để đạt 196/196 bài có transcript thật (`2026-12-19`)
+
+- **Lý do**: Endpoint `/api/timedtext` của YouTube trả HTTP `429` (`Sorry...`) theo IP hiện tại khi tải phụ đề mới cho video thay thế; theo yêu cầu người dùng đã gỡ toàn bộ `28` bài thiếu phụ đề thay vì để fallback.
+- **Sửa code ([lib/listening-backend.mjs](../../lib/listening-backend.mjs))**:
+  - `pickCaptionTrack()` chỉ chọn track tiếng Anh (`en` / `en-*`), bỏ fallback `tracks[0]`.
+  - `parseJson3Captions()` nối `ev.segs` bằng `""` và `cleanCaptionText()` lọc ký tự `>>` để tránh lỗi tách chữ cái (`W EL CO ME`).
+  - `GET /api/community-lessons/:id/transcript` ưu tiên phục vụ transcript đã bake trong `lib/lesson-transcripts.json`; gỡ hằng số và nhánh mẫu chết `COMMUNITY_SAMPLE_TRANSCRIPT_REL` (`6af5b5a6e6005c9297174b49`).
+- **Dọn dữ liệu đồng bộ**:
+  - Cập nhật `51` file catalog JSON (`dictation.json`, `shadowing.json`, `topics.json`), `51` file catalog SSR HTML (`__NEXT_DATA__`), `83` file community tags/channels JSON, `13` file community tags/channels HTML, `public/api/community-lessons.9af3409c48.json` (bỏ `2` bài -> `22`), `public/api/community-lessons/shorts.6e77243a98.json` (bỏ `1` bài -> `9`), và `lib/lesson-media-map.json` (bỏ `23` key -> `151`).
+  - Tự động loại bỏ chủ đề rỗng `voa-learning-english` (`categories` và `beginner`).
+- **Kiểm thử**:
+  - `node --check` pass `3/3` (`listening-backend.mjs`, `server.mjs`, `worker.mjs`).
+  - Audit toàn bộ catalog: `196` bài duy nhất (`170` catalog + `22` community + `9` shorts có giao thoa), `12` bài tĩnh + `184` bài bake = **`196/196` (0 thiếu)**, `0` chủ đề rỗng, `0` slug đã gỡ còn sót trong file tracked dưới `public/` và `lib/`.
+  - HTTP local (`127.0.0.1:4189`): `/vi/dictation`, `/vi/shadowing`, `/vi/topics`, `/vi/community-lessons`, `/api/lessons` (`170`), `/api/community-lessons` (`22`), `/api/community-lessons/shorts` (`9`), bài bake & bài tĩnh đều `200`; bài đã gỡ `/vi/lessons/dictation/love-mom` trả `404`.
+  - `npx wrangler deploy --dry-run`: `Total Upload: 2244.46 KiB / gzip: 522.55 KiB`.
+- **Ghi nhận tồn đọng riêng**: `4` bài đã bake trước đó có chất lượng phụ đề lỗi (phát hiện khi audit: `consonant-21-j` tiếng Hindi, `day-what-day-is-it-today-its-wednesday-easy-dialogue-english-video-for-kids` ASR Tây Ban Nha, `rescue-your-st-patricks-day-leftovers` 1 từ `"For"`, `elon-s-bombshell-lawsuit-against-openai` lỗi tách chữ cái) cần làm mới khi IP hết giới hạn 429.

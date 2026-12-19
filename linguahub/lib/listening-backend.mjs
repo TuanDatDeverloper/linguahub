@@ -13,7 +13,6 @@ const CACHE_TTL_MS = 10 * 60 * 1000;
 const DICTATION_INDEX_REL = `_next/data/${BUILD_ID}/vi/dictation.json`;
 const COMMUNITY_LIST_REL = "api/community-lessons.9af3409c48.json";
 const COMMUNITY_SHORTS_REL = "api/community-lessons/shorts.6e77243a98.json";
-const COMMUNITY_SAMPLE_TRANSCRIPT_REL = "api/community-lessons/6af5b5a6e6005c9297174b49/transcript.356980c507.json";
 const LESSON_TEMPLATE_DATA_REL = `_next/data/${BUILD_ID}/vi/lessons/dictation/kikis-delivery-service-official-english-trailer.json`;
 const TOPIC_TEMPLATE_DATA_REL = `_next/data/${BUILD_ID}/vi/topics/movie-short-clip.json`;
 
@@ -276,6 +275,7 @@ function buildWordsFromSentence(text, startMs, endMs) {
 function cleanCaptionText(text) {
   return decodeHtmlEntities(String(text || ""))
     .replace(/\[(?:music|applause|laughter|cheering|screaming|sighs|gasps|inaudible|sound|audio|singing)[^\]]*\]/gi, " ")
+    .replace(/>>+/g, " ")
     .replace(/♪+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -368,7 +368,7 @@ function parseJson3Captions(json3Data) {
   const raw = [];
   for (const ev of events) {
     if (!Array.isArray(ev.segs)) continue;
-    const text = ev.segs.map((s) => s.utf8 || "").join(" ").replace(/\n+/g, " ").trim();
+    const text = ev.segs.map((s) => s.utf8 || "").join("").replace(/\n+/g, " ").trim();
     if (!text) continue;
     const startMs = Number(ev.tStartMs || 0);
     const durMs = Number(ev.dDurationMs || 2500);
@@ -409,7 +409,7 @@ function pickCaptionTrack(tracks) {
     tracks.find((t) => t.languageCode === "en" && t.kind !== "asr") ||
     tracks.find((t) => /^en/i.test(t.languageCode) && t.kind !== "asr") ||
     tracks.find((t) => /^en/i.test(t.languageCode)) ||
-    tracks[0]
+    null
   );
 }
 
@@ -1533,18 +1533,45 @@ export async function handleListeningApi(req, res, url, ctx) {
       return true;
     }
 
-    if (lessonId === "6af5b5a6e6005c9297174b49" && afterOrder === 0) {
-      const sample = await readPublicJson(COMMUNITY_SAMPLE_TRANSCRIPT_REL, ctx);
-      if (sample) {
-        sendJson(req, res, 200, sample);
-        return true;
-      }
-    }
-
     const catalog = await loadCatalog(ctx);
     const cat =
       catalog.staticShorts.find((l) => l._id === lessonId || l.slug === lessonId) ||
       catalog.staticCommunity.find((l) => l._id === lessonId || l.slug === lessonId);
+
+    if (cat) {
+      const baked = lessonTranscripts[cat.slug] || lessonTranscripts[slugifyText(cat.slug)];
+      if (baked && Array.isArray(baked.sentences) && baked.sentences.length > 0) {
+        const bakedAll = baked.sentences.map((s, idx) => ({
+          order_index: idx + 1,
+          text: s.text,
+          start_ms: Number(s.start_ms || 0),
+          end_ms: Number(s.end_ms || 3000),
+          translations: {},
+          words: buildWordsFromSentence(s.text, Number(s.start_ms || 0), Number(s.end_ms || 3000))
+        }));
+        const filtered = bakedAll.filter((s) => s.order_index > afterOrder);
+        const slice = filtered.slice(0, limit);
+        const encrypted = await encryptTranscriptPayload({
+          status: "success",
+          message: "OK",
+          data: {
+            sentences: slice.map((s) => ({
+              _id: makeHexId(`${lessonId}_${s.order_index}`),
+              order: s.order_index,
+              text: s.text,
+              start_ms: s.start_ms,
+              end_ms: s.end_ms,
+              translations: s.translations,
+              words: s.words
+            })),
+            has_more: filtered.length > slice.length
+          }
+        });
+        sendJson(req, res, 200, { encrypted: true, data: encrypted });
+        return true;
+      }
+    }
+
     if (!cat) {
       sendJson(req, res, 404, { status: "error", message: "Lesson not found", data: null });
       return true;
