@@ -2,6 +2,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { createAnonClient } from "./supabase.mjs";
 import lessonMediaMap from "./lesson-media-map.json" with { type: "json" };
+import lessonTranscripts from "./lesson-transcripts.json" with { type: "json" };
 
 const BUILD_ID = "5yvq-OgoPecVqxR6LR8-B";
 const LESSON_PAYLOAD_KEY = "1sDbzv+sd1Lr+rhGYGf5Iyc+lFPFDTb6jgm58Zjfri4=";
@@ -272,14 +273,55 @@ function buildWordsFromSentence(text, startMs, endMs) {
   }));
 }
 
+function cleanCaptionText(text) {
+  return decodeHtmlEntities(String(text || ""))
+    .replace(/\[(?:music|applause|laughter|cheering|screaming|sighs|gasps|inaudible|sound|audio|singing)[^\]]*\]/gi, " ")
+    .replace(/♪+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function finalizeSentenceText(text) {
+  const cleaned = cleanCaptionText(text).replace(/^[-–—:,\s]+/, "").trim();
+  if (!cleaned) return "";
+  if (cleaned === cleaned.toLowerCase() && /^[a-z]/.test(cleaned)) {
+    return cleaned[0].toUpperCase() + cleaned.slice(1);
+  }
+  return cleaned;
+}
+
+function trimOverlappingEvents(rawEvents) {
+  const filtered = rawEvents
+    .map((ev) => ({
+      text: cleanCaptionText(ev.text),
+      startMs: Math.max(0, Math.round(Number(ev.startMs || 0))),
+      endMs: Math.max(0, Math.round(Number(ev.endMs || 0)))
+    }))
+    .filter((ev) => ev.text && /[a-zA-Z0-9]/.test(ev.text))
+    .sort((a, b) => a.startMs - b.startMs);
+
+  for (let i = 0; i < filtered.length; i += 1) {
+    const cur = filtered[i];
+    const next = filtered[i + 1];
+    if (next && next.startMs > cur.startMs && next.startMs < cur.endMs) {
+      cur.endMs = next.startMs;
+    }
+    if (cur.endMs <= cur.startMs) {
+      cur.endMs = cur.startMs + 800;
+    }
+  }
+  return filtered;
+}
+
 function mergeCaptionSegments(rawEvents) {
+  const normalized = trimOverlappingEvents(rawEvents);
   const merged = [];
   let bufferText = "";
   let bufferStart = 0;
   let bufferEnd = 0;
 
   const flush = () => {
-    const clean = decodeHtmlEntities(bufferText).replace(/^\[[^\]]+\]\s*/g, "").trim();
+    const clean = finalizeSentenceText(bufferText);
     if (clean && /[a-zA-Z0-9]/.test(clean)) {
       const startMs = Math.max(0, Math.round(bufferStart));
       const endMs = Math.max(startMs + 800, Math.round(bufferEnd));
@@ -298,19 +340,21 @@ function mergeCaptionSegments(rawEvents) {
     bufferEnd = 0;
   };
 
-  for (const ev of rawEvents) {
-    const clean = decodeHtmlEntities(ev.text);
-    if (!clean) continue;
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ev = normalized[i];
+    if (bufferText && ev.startMs - bufferEnd >= 1200 && bufferText.length >= 20) {
+      flush();
+    }
     if (!bufferText) {
       bufferStart = ev.startMs;
       bufferEnd = ev.endMs;
-      bufferText = clean;
+      bufferText = ev.text;
     } else {
-      bufferText = `${bufferText} ${clean}`;
+      bufferText = `${bufferText} ${ev.text}`;
       bufferEnd = Math.max(bufferEnd, ev.endMs);
     }
-    const endsSentence = /[.!?]["']?$/.test(clean);
-    const tooLong = bufferText.length >= 95 || (bufferEnd - bufferStart) >= 6500;
+    const endsSentence = /[.!?]["']?$/.test(ev.text);
+    const tooLong = bufferText.length >= 85 || (bufferEnd - bufferStart) >= 5500;
     if (endsSentence || tooLong) {
       flush();
     }
@@ -324,8 +368,8 @@ function parseJson3Captions(json3Data) {
   const raw = [];
   for (const ev of events) {
     if (!Array.isArray(ev.segs)) continue;
-    const text = ev.segs.map((s) => s.utf8 || "").join("").trim();
-    if (!text || text === "\n") continue;
+    const text = ev.segs.map((s) => s.utf8 || "").join(" ").replace(/\n+/g, " ").trim();
+    if (!text) continue;
     const startMs = Number(ev.tStartMs || 0);
     const durMs = Number(ev.dDurationMs || 2500);
     raw.push({ text, startMs, endMs: startMs + durMs });
@@ -335,15 +379,123 @@ function parseJson3Captions(json3Data) {
 
 function parseXmlCaptions(xmlText) {
   const raw = [];
-  const re = /<text[^>]*start="([^"]+)"(?:[^>]*dur="([^"]+)")?[^>]*>([\s\S]*?)<\/text>/g;
+  const textTagRe = /<text[^>]*start="([^"]+)"(?:[^>]*dur="([^"]+)")?[^>]*>([\s\S]*?)<\/text>/g;
   let m;
-  while ((m = re.exec(xmlText)) !== null) {
+  while ((m = textTagRe.exec(xmlText)) !== null) {
     const startMs = Math.round(Number(m[1] || 0) * 1000);
     const durMs = Math.round(Number(m[2] || 2.5) * 1000);
-    const text = decodeHtmlEntities(m[3].replace(/<[^>]+>/g, " "));
+    const text = m[3].replace(/<[^>]+>/g, " ").replace(/\n+/g, " ").trim();
     if (text) raw.push({ text, startMs, endMs: startMs + durMs });
   }
+  if (!raw.length) {
+    const pTagRe = /<p\b([^>]*)>([\s\S]*?)<\/p>/g;
+    while ((m = pTagRe.exec(xmlText)) !== null) {
+      const attrs = m[1];
+      const tMatch = /\bt="([^"]+)"/.exec(attrs);
+      if (!tMatch) continue;
+      const dMatch = /\bd="([^"]+)"/.exec(attrs);
+      const startMs = Number(tMatch[1] || 0);
+      const durMs = Number(dMatch ? dMatch[1] : 2500);
+      const text = m[2].replace(/<[^>]+>/g, " ").replace(/\n+/g, " ").trim();
+      if (text) raw.push({ text, startMs, endMs: startMs + durMs });
+    }
+  }
   return mergeCaptionSegments(raw);
+}
+
+function pickCaptionTrack(tracks) {
+  if (!Array.isArray(tracks) || !tracks.length) return null;
+  return (
+    tracks.find((t) => t.languageCode === "en" && t.kind !== "asr") ||
+    tracks.find((t) => /^en/i.test(t.languageCode) && t.kind !== "asr") ||
+    tracks.find((t) => /^en/i.test(t.languageCode)) ||
+    tracks[0]
+  );
+}
+
+async function downloadCaptionTrack(picked) {
+  if (!picked?.baseUrl) return [];
+  const baseNoFmt = picked.baseUrl.replace(/&fmt=[^&]+/g, "");
+  const jsonUrl = `${baseNoFmt}&fmt=json3`;
+  try {
+    const jr = await fetch(jsonUrl, { signal: AbortSignal.timeout(8000) });
+    if (jr.ok) {
+      const text = await jr.text();
+      if (text.trim().startsWith("{")) {
+        const parsed = parseJson3Captions(JSON.parse(text));
+        if (parsed.length) return parsed;
+      } else if (text.trim().startsWith("<")) {
+        const parsed = parseXmlCaptions(text);
+        if (parsed.length) return parsed;
+      }
+    }
+  } catch {}
+  try {
+    const xr = await fetch(picked.baseUrl, { signal: AbortSignal.timeout(8000) });
+    if (xr.ok) {
+      const text = await xr.text();
+      if (text.trim().startsWith("{")) {
+        return parseJson3Captions(JSON.parse(text));
+      }
+      return parseXmlCaptions(text);
+    }
+  } catch {}
+  return [];
+}
+
+async function fetchYoutubeCaptionsInnertube(videoId) {
+  const clients = [
+    {
+      clientName: "ANDROID",
+      clientVersion: "20.10.38",
+      androidSdkVersion: 34,
+      hl: "en",
+      gl: "US",
+      ua: "com.google.android.youtube/20.10.38 (Linux; U; Android 14)"
+    },
+    {
+      clientName: "IOS",
+      clientVersion: "20.10.4",
+      deviceMake: "Apple",
+      deviceModel: "iPhone16,2",
+      osName: "iPhone",
+      osVersion: "18.2.0.22C152",
+      hl: "en",
+      gl: "US",
+      ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X;)"
+    }
+  ];
+
+  let details = null;
+  for (const cfg of clients) {
+    try {
+      const { ua, ...clientBody } = cfg;
+      const res = await fetch("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
+        method: "POST",
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": ua
+        },
+        body: JSON.stringify({
+          videoId,
+          context: { client: clientBody }
+        })
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (!details && data?.videoDetails) details = data.videoDetails;
+      const tracks = data?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+      const picked = pickCaptionTrack(tracks);
+      if (picked) {
+        const sentences = await downloadCaptionTrack(picked);
+        if (sentences.length) {
+          return { details: data?.videoDetails || details, sentences };
+        }
+      }
+    } catch {}
+  }
+  return { details, sentences: [] };
 }
 
 function buildFallbackSentences(title, durationSec = 60) {
@@ -543,49 +695,50 @@ export async function fetchYoutubeLessonData(rawUrl, hints = {}) {
     }
   } catch {}
 
-  try {
-    const pageRes = await fetch(`${canonicalUrl}&hl=en`, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9"
-      }
-    });
-    if (pageRes.ok) {
-      const html = await pageRes.text();
-      const playerResp = extractBalancedJson(html, "ytInitialPlayerResponse");
-      const details = playerResp?.videoDetails;
-      if (details) {
-        if (details.title) title = details.title;
-        if (details.author) authorName = details.author;
-        if (details.channelId) channelId = details.channelId;
-        if (details.shortDescription) description = details.shortDescription.slice(0, 600);
-        if (Number(details.lengthSeconds) > 0) durationSec = Number(details.lengthSeconds);
-      }
-
-      const tracks = playerResp?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
-      if (tracks.length > 0) {
-        const picked =
-          tracks.find((t) => t.languageCode === "en" && t.kind !== "asr") ||
-          tracks.find((t) => /^en/i.test(t.languageCode) && t.kind !== "asr") ||
-          tracks.find((t) => /^en/i.test(t.languageCode)) ||
-          tracks[0];
-        if (picked?.baseUrl) {
-          const capUrl = picked.baseUrl.includes("fmt=") ? picked.baseUrl : `${picked.baseUrl}&fmt=json3`;
-          const capRes = await fetch(capUrl);
-          if (capRes.ok) {
-            const capText = await capRes.text();
-            if (capText.trim().startsWith("{")) {
-              sentences = parseJson3Captions(JSON.parse(capText));
-            } else {
-              sentences = parseXmlCaptions(capText);
-            }
-          }
-        }
-      }
-    }
-  } catch {}
+  const innertube = await fetchYoutubeCaptionsInnertube(videoId);
+  if (innertube.details) {
+    if (innertube.details.title) title = innertube.details.title;
+    if (innertube.details.author) authorName = innertube.details.author;
+    if (innertube.details.channelId) channelId = innertube.details.channelId;
+    if (innertube.details.shortDescription) description = innertube.details.shortDescription.slice(0, 600);
+    if (Number(innertube.details.lengthSeconds) > 0) durationSec = Number(innertube.details.lengthSeconds);
+  }
+  if (innertube.sentences.length) {
+    sentences = innertube.sentences;
+  }
 
   if (!sentences.length) {
+    try {
+      const pageRes = await fetch(`${canonicalUrl}&hl=en`, {
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          "Accept-Language": "en-US,en;q=0.9"
+        }
+      });
+      if (pageRes.ok) {
+        const html = await pageRes.text();
+        const playerResp = extractBalancedJson(html, "ytInitialPlayerResponse");
+        const details = playerResp?.videoDetails;
+        if (details) {
+          if (details.title) title = details.title;
+          if (details.author) authorName = details.author;
+          if (details.channelId) channelId = details.channelId;
+          if (details.shortDescription) description = details.shortDescription.slice(0, 600);
+          if (Number(details.lengthSeconds) > 0) durationSec = Number(details.lengthSeconds);
+        }
+
+        const tracks = playerResp?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+        const picked = pickCaptionTrack(tracks);
+        if (picked) {
+          sentences = await downloadCaptionTrack(picked);
+        }
+      }
+    } catch {}
+  }
+
+  const hasRealCaptions = sentences.length > 0;
+  if (!hasRealCaptions) {
     sentences = buildFallbackSentences(title, durationSec);
   }
 
@@ -607,7 +760,9 @@ export async function fetchYoutubeLessonData(rawUrl, hints = {}) {
     isShort,
     sentences
   };
-  youtubeCache.set(videoId, { ts: Date.now(), data: result });
+  if (hasRealCaptions) {
+    youtubeCache.set(videoId, { ts: Date.now(), data: result });
+  }
   return result;
 }
 
@@ -816,7 +971,21 @@ export async function buildDynamicDictationLessonData(slug, locale = "vi", ctx =
     }
 
     let sentences = [];
-    if (resolvedUrl && extractYoutubeVideoId(resolvedUrl)) {
+    const baked = lessonTranscripts[catLesson.slug] || lessonTranscripts[normalizedSlug];
+    if (baked && Array.isArray(baked.sentences) && baked.sentences.length > 0) {
+      if (baked.videoId && /^[a-zA-Z0-9_-]{11}$/.test(baked.videoId)) {
+        resolvedUrl = `https://www.youtube.com/watch?v=${baked.videoId}`;
+        resolvedType = "youtube";
+      }
+      sentences = baked.sentences.map((s, idx) => ({
+        _id: makeHexId(`${catLesson._id || catLesson.slug}_${idx + 1}`),
+        text: s.text,
+        translations: {},
+        ipa: "",
+        start_ms: Number(s.start_ms || 0),
+        end_ms: Number(s.end_ms || 3000)
+      }));
+    } else if (resolvedUrl && extractYoutubeVideoId(resolvedUrl)) {
       const yt = await fetchYoutubeLessonData(resolvedUrl, {
         title: catLesson.title,
         duration: catLesson.duration,
