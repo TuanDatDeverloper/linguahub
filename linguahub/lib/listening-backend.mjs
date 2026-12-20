@@ -1,6 +1,7 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { createAnonClient } from "./supabase.mjs";
+import { fetchStatsAndComments as fetchStoriesStatsAndComments } from "./stories-backend.mjs";
 import lessonMediaMap from "./lesson-media-map.json" with { type: "json" };
 import lessonTranscripts from "./lesson-transcripts.json" with { type: "json" };
 
@@ -168,6 +169,9 @@ async function loadCatalog(ctx = {}) {
           type: rawTopic.type || "youtube",
           meta: rawTopic.meta || undefined
         },
+        view_count: 0,
+        fake_count: 0,
+        total_view_count: 0,
         is_pro: false,
         is_free: true
       };
@@ -184,8 +188,22 @@ async function loadCatalog(ctx = {}) {
     }
   }
 
-  const staticCommunity = Array.isArray(commJson?.data?.data) ? commJson.data.data : [];
-  const staticShorts = Array.isArray(shortsJson?.data?.data) ? shortsJson.data.data : [];
+  const staticCommunity = (Array.isArray(commJson?.data?.data) ? commJson.data.data : []).map((item) => ({
+    ...item,
+    view_count: 0,
+    fake_count: 0,
+    total_view_count: 0,
+    like_count: 0,
+    comment_count: 0
+  }));
+  const staticShorts = (Array.isArray(shortsJson?.data?.data) ? shortsJson.data.data : []).map((item) => ({
+    ...item,
+    view_count: 0,
+    fake_count: 0,
+    total_view_count: 0,
+    like_count: 0,
+    comment_count: 0
+  }));
 
   catalogCache = {
     topicMap,
@@ -881,6 +899,150 @@ async function getSupabaseSentences(lessonId, client = null) {
   }
 }
 
+export async function fetchLessonStatsMap() {
+  const map = new Map();
+  try {
+    const anon = createAnonClient();
+    const { data } = await anon
+      .from("lesson_stats")
+      .select("lesson_key,view_count")
+      .limit(5000);
+    for (const row of data || []) {
+      if (!row?.lesson_key) continue;
+      map.set(String(row.lesson_key), Math.max(0, Number(row.view_count || 0)));
+    }
+  } catch {}
+  return map;
+}
+
+export async function fetchLessonCommentCountsMap() {
+  const map = new Map();
+  try {
+    const anon = createAnonClient();
+    const { data } = await anon
+      .from("lesson_comments")
+      .select("resource_id")
+      .eq("resource_type", "lesson")
+      .is("parent_id", null)
+      .limit(5000);
+    for (const row of data || []) {
+      if (!row?.resource_id) continue;
+      const key = String(row.resource_id);
+      map.set(key, (map.get(key) || 0) + 1);
+    }
+  } catch {}
+  return map;
+}
+
+function resolveRealLessonViews(item, statsMap) {
+  if (!item || !statsMap) return 0;
+  const slugKey = item.slug ? String(item.slug) : "";
+  if (slugKey && statsMap.has(slugKey)) return statsMap.get(slugKey);
+  const idKey = item._id ? String(item._id) : "";
+  if (idKey && statsMap.has(idKey)) return statsMap.get(idKey);
+  return 0;
+}
+
+function applyStatsToStaticLesson(item, statsMap, commentCounts) {
+  const views = resolveRealLessonViews(item, statsMap);
+  const comments =
+    (item?._id && commentCounts?.get(String(item._id))) ||
+    (item?.slug && commentCounts?.get(String(item.slug))) ||
+    0;
+  return {
+    ...item,
+    view_count: views,
+    fake_count: 0,
+    total_view_count: views,
+    like_count: 0,
+    comment_count: comments
+  };
+}
+
+export async function recordLessonView(slugOrId) {
+  const key = String(slugOrId || "").trim();
+  if (!key || key.length > 160) return 0;
+  try {
+    const anon = createAnonClient();
+    const supa = await findSupabaseLessonByIdOrSlug(key, anon);
+    if (supa) {
+      const { data } = await anon.rpc("increment_community_lesson_view", { p_lesson_id: supa.id });
+      return Math.max(0, Number(data || 0));
+    }
+    const { data } = await anon.rpc("increment_lesson_view", { p_lesson_key: key });
+    return Math.max(0, Number(data || 0));
+  } catch {
+    return 0;
+  }
+}
+
+export async function hydrateCatalogPageProps(pathname, pageProps) {
+  if (!pageProps || typeof pageProps !== "object") return pageProps;
+  const hasCategories = Array.isArray(pageProps.categories);
+  const hasBeginner = Array.isArray(pageProps.beginner);
+  const hasSections = Array.isArray(pageProps.sections);
+  const hasInitialLessons = Array.isArray(pageProps.initialLessons);
+  const hasStories = Array.isArray(pageProps.initial?.items);
+
+  if (hasCategories || hasBeginner || hasSections || hasInitialLessons) {
+    const statsMap = await fetchLessonStatsMap();
+    const patchLesson = (lesson) => {
+      if (!lesson || typeof lesson !== "object") return lesson;
+      const views = resolveRealLessonViews(lesson, statsMap);
+      return {
+        ...lesson,
+        view_count: views,
+        fake_count: 0,
+        total_view_count: views
+      };
+    };
+    if (hasCategories) {
+      pageProps.categories = pageProps.categories.map((cat) =>
+        cat && Array.isArray(cat.lessons)
+          ? { ...cat, lessons: cat.lessons.map(patchLesson) }
+          : cat
+      );
+    }
+    if (hasBeginner) {
+      pageProps.beginner = pageProps.beginner.map((cat) =>
+        cat && Array.isArray(cat.lessons)
+          ? { ...cat, lessons: cat.lessons.map(patchLesson) }
+          : cat
+      );
+    }
+    if (hasSections) {
+      pageProps.sections = pageProps.sections.map((sec) =>
+        sec && Array.isArray(sec.lessons)
+          ? { ...sec, lessons: sec.lessons.map(patchLesson) }
+          : sec
+      );
+    }
+    if (hasInitialLessons) {
+      pageProps.initialLessons = pageProps.initialLessons.map(patchLesson);
+    }
+  }
+
+  if (hasStories) {
+    const storyIds = pageProps.initial.items
+      .map((s) => (s?._id ? String(s._id) : ""))
+      .filter(Boolean);
+    const { statsMap, commentCounts } = await fetchStoriesStatsAndComments(storyIds);
+    pageProps.initial.items = pageProps.initial.items.map((story) => {
+      if (!story || typeof story !== "object") return story;
+      const id = String(story._id || "");
+      const st = statsMap.get(id);
+      return {
+        ...story,
+        total_view_count: st ? st.view_count : 0,
+        favorite_count: st ? st.favorite_count : 0,
+        comment_count: commentCounts.get(id) || 0
+      };
+    });
+  }
+
+  return pageProps;
+}
+
 export async function buildDynamicTopicData(slug, locale = "vi", ctx = {}) {
   const catalog = await loadCatalog(ctx);
   const topic = catalog.topicMap.get(slug);
@@ -1016,6 +1178,8 @@ export async function buildDynamicDictationLessonData(slug, locale = "vi", ctx =
       ? { _id: catLesson.topic_id._id, name: catLesson.topic_id.name, slug: catLesson.topic_id.slug }
       : { _id: "682b5c1c49c0db70e9225d90", name: "Community Lessons", slug: "community-lessons" };
 
+    const statsMap = await fetchLessonStatsMap();
+    const realViews = resolveRealLessonViews(catLesson, statsMap);
     lessonObj = {
       _id: catLesson._id || makeHexId(catLesson.slug),
       title: catLesson.title,
@@ -1029,9 +1193,9 @@ export async function buildDynamicDictationLessonData(slug, locale = "vi", ctx =
       audio_url: catLesson.audio_url || undefined,
       is_pro: false,
       sentence_ids: sentences,
-      view_count: Number(catLesson.view_count || 0),
-      fake_count: Number(catLesson.fake_count || 0),
-      total_view_count: Number(catLesson.total_view_count || catLesson.view_count || 0),
+      view_count: realViews,
+      fake_count: 0,
+      total_view_count: realViews,
       lessonProgress: null
     };
   }
@@ -1146,7 +1310,11 @@ export async function handleListeningApi(req, res, url, ctx) {
         String(item?.lesson_id?._id || item?.lesson_id || item?._id || item)
       )
     );
-    const all = catalog.allLessons || [];
+    const statsMap = await fetchLessonStatsMap();
+    const all = (catalog.allLessons || []).map((item) => {
+      const views = resolveRealLessonViews(item, statsMap);
+      return { ...item, view_count: views, fake_count: 0, total_view_count: views };
+    });
     const current = all.find((l) => String(l._id) === lessonId || String(l.slug) === lessonId) || null;
     const picked = [];
     const usedIds = new Set();
@@ -1158,11 +1326,14 @@ export async function handleListeningApi(req, res, url, ctx) {
         const id = String(item._id);
         if (usedIds.has(id) || completedIds.has(id)) continue;
         usedIds.add(id);
+        const views = resolveRealLessonViews(item, statsMap);
         picked.push({
           ...item,
           is_pro: false,
           is_free: true,
-          total_view_count: Number(item.total_view_count ?? item.view_count ?? 1000)
+          view_count: views,
+          fake_count: 0,
+          total_view_count: views
         });
       }
     };
@@ -1183,11 +1354,14 @@ export async function handleListeningApi(req, res, url, ctx) {
         const id = String(item._id);
         if (usedIds.has(id)) continue;
         usedIds.add(id);
+        const views = resolveRealLessonViews(item, statsMap);
         picked.push({
           ...item,
           is_pro: false,
           is_free: true,
-          total_view_count: Number(item.total_view_count ?? item.view_count ?? 1000)
+          view_count: views,
+          fake_count: 0,
+          total_view_count: views
         });
       }
     }
@@ -1218,11 +1392,17 @@ export async function handleListeningApi(req, res, url, ctx) {
       sourceList = catalog.allLessons;
     }
 
-    let filtered = sourceList.filter((l) => {
-      if (difficulty && difficulty !== "ALL" && String(l.difficulty || "").toUpperCase() !== difficulty) return false;
-      if (search && !String(l.title || "").toLowerCase().includes(search.toLowerCase())) return false;
-      return true;
-    });
+    const statsMap = await fetchLessonStatsMap();
+    let filtered = sourceList
+      .filter((l) => {
+        if (difficulty && difficulty !== "ALL" && String(l.difficulty || "").toUpperCase() !== difficulty) return false;
+        if (search && !String(l.title || "").toLowerCase().includes(search.toLowerCase())) return false;
+        return true;
+      })
+      .map((l) => {
+        const views = resolveRealLessonViews(l, statsMap);
+        return { ...l, view_count: views, fake_count: 0, total_view_count: views };
+      });
     filtered = sortLessonsList(filtered, sortBy);
 
     const total = filtered.length;
@@ -1322,10 +1502,17 @@ export async function handleListeningApi(req, res, url, ctx) {
     const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 10)));
     const page = Math.max(1, Number(url.searchParams.get("page") || 1));
 
-    const dbLessons = await fetchApprovedCommunityLessons(50, resolved?.profile?.id || null);
+    const [dbLessons, statsMap, commentCounts] = await Promise.all([
+      fetchApprovedCommunityLessons(50, resolved?.profile?.id || null),
+      fetchLessonStatsMap(),
+      fetchLessonCommentCountsMap()
+    ]);
     const dbShorts = dbLessons.filter((l) => l.is_short || parseDurationToSeconds(l.duration) <= 180);
     const seen = new Set(dbShorts.map((l) => l._id));
-    const merged = [...dbShorts, ...catalog.staticShorts.filter((l) => !seen.has(l._id))];
+    const staticMerged = catalog.staticShorts
+      .filter((l) => !seen.has(l._id))
+      .map((l) => applyStatsToStaticLesson(l, statsMap, commentCounts));
+    const merged = [...dbShorts, ...staticMerged];
 
     const start = (page - 1) * limit;
     const items = merged.slice(start, start + limit);
@@ -1357,9 +1544,16 @@ export async function handleListeningApi(req, res, url, ctx) {
     const page = Math.max(1, Number(url.searchParams.get("page") || 1));
     const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 24)));
 
-    const dbLessons = await fetchApprovedCommunityLessons(100, resolved?.profile?.id || null);
+    const [dbLessons, statsMap, commentCounts] = await Promise.all([
+      fetchApprovedCommunityLessons(100, resolved?.profile?.id || null),
+      fetchLessonStatsMap(),
+      fetchLessonCommentCountsMap()
+    ]);
     const seen = new Set(dbLessons.map((l) => l._id));
-    const merged = [...dbLessons, ...catalog.staticCommunity.filter((l) => !seen.has(l._id))];
+    const staticMerged = catalog.staticCommunity
+      .filter((l) => !seen.has(l._id))
+      .map((l) => applyStatsToStaticLesson(l, statsMap, commentCounts));
+    const merged = [...dbLessons, ...staticMerged];
     const filtered = merged.filter((l) => {
       const tags = [...(l.tags || []), ...(l.tag_translations?.en || []), ...(l.tag_translations?.vi || [])];
       return tags.some((t) => slugifyText(t) === tagSlug || String(t).toLowerCase().includes(tagSlug.replace(/-/g, " ")));
@@ -1523,9 +1717,16 @@ export async function handleListeningApi(req, res, url, ctx) {
     const channelId = (url.searchParams.get("channel_id") || "").trim();
     const sortBy = url.searchParams.get("sort") || url.searchParams.get("sort_by") || "newest";
 
-    const dbLessons = await fetchApprovedCommunityLessons(100, resolved?.profile?.id || null);
+    const [dbLessons, statsMap, commentCounts] = await Promise.all([
+      fetchApprovedCommunityLessons(100, resolved?.profile?.id || null),
+      fetchLessonStatsMap(),
+      fetchLessonCommentCountsMap()
+    ]);
     const seen = new Set(dbLessons.map((l) => l._id));
-    let merged = [...dbLessons, ...catalog.staticCommunity.filter((l) => !seen.has(l._id))];
+    const staticMerged = catalog.staticCommunity
+      .filter((l) => !seen.has(l._id))
+      .map((l) => applyStatsToStaticLesson(l, statsMap, commentCounts));
+    let merged = [...dbLessons, ...staticMerged];
 
     merged = merged.filter((l) => {
       if (!matchesSearch(l, search)) return false;
@@ -1685,7 +1886,14 @@ export async function handleListeningApi(req, res, url, ctx) {
     const cat =
       catalog.staticShorts.find((l) => l._id === lessonId || l.slug === lessonId) ||
       catalog.staticCommunity.find((l) => l._id === lessonId || l.slug === lessonId);
-    const views = Number(cat?.total_view_count || 1) + (method === "POST" ? 1 : 0);
+    const statKey = String(cat?.slug || cat?._id || lessonId);
+    let views = 0;
+    if (method === "POST") {
+      views = await recordLessonView(statKey);
+    } else {
+      const statsMap = await fetchLessonStatsMap();
+      views = statsMap.get(statKey) || 0;
+    }
     sendJson(req, res, 200, { status: "success", message: "OK", data: { view_count: views, total_view_count: views } });
     return true;
   }

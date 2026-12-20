@@ -10,6 +10,8 @@ import { loadEnv } from "./lib/supabase.mjs";
 import {
   buildDynamicDictationLessonData,
   buildDynamicTopicData,
+  hydrateCatalogPageProps,
+  recordLessonView,
   resolveCommunityLessonRedirectSlug
 } from "./lib/listening-backend.mjs";
 import { buildDynamicVocabularyDeckData } from "./lib/vocabulary-backend.mjs";
@@ -63,6 +65,57 @@ function resolveStatic(pathname) {
 
 function cachePolicy() {
   return MUTABLE_CACHE;
+}
+
+function isPrefetchRequest(req) {
+  const purpose = String(req.headers?.purpose || "").toLowerCase();
+  const secPurpose = String(req.headers?.["sec-purpose"] || "").toLowerCase();
+  const mwPrefetch = String(req.headers?.["x-middleware-prefetch"] || "");
+  return purpose.includes("prefetch") || secPurpose.includes("prefetch") || mwPrefetch === "1";
+}
+
+function scheduleLessonView(req, slug) {
+  if ((req.method ?? "GET") !== "GET" || isPrefetchRequest(req) || !slug) return;
+  recordLessonView(slug).catch(() => {});
+}
+
+async function sendHydratedStaticFile(req, res, filePath, pathname) {
+  const contentType = contentTypeFor(filePath);
+  const raw = await fsp.readFile(filePath, "utf8");
+  let output = raw;
+  if (HYDRATE_LISTING_DATA_RE.test(pathname)) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed?.pageProps) {
+        await hydrateCatalogPageProps(pathname, parsed.pageProps);
+        output = JSON.stringify(parsed);
+      }
+    } catch {}
+  } else if (HYDRATE_LISTING_PAGE_RE.test(pathname)) {
+    const match = /(<script id="__NEXT_DATA__" type="application\/json"[^>]*>)([\s\S]*?)(<\/script>)/.exec(raw);
+    if (match) {
+      try {
+        const nextData = JSON.parse(match[2]);
+        if (nextData?.props?.pageProps) {
+          await hydrateCatalogPageProps(pathname, nextData.props.pageProps);
+          output = raw.replace(match[0], `${match[1]}${JSON.stringify(nextData)}${match[3]}`);
+        }
+      } catch {}
+    }
+  }
+  const payload = Buffer.from(rewriteBody(output), "utf8");
+  res.writeHead(200, {
+    "content-type": contentType,
+    "content-length": payload.length,
+    "cache-control": cachePolicy(filePath),
+    "access-control-allow-origin": "*",
+    "access-control-allow-private-network": "true"
+  });
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  res.end(payload);
 }
 
 async function sendFile(req, res, filePath, { status = 200, rewrite = true } = {}) {
@@ -142,6 +195,8 @@ const PROFILE_SUB_DATA_RE = /^\/_next\/data\/[^/]+\/(?:([a-z]{2}|zh-CN|zh-TW)\/)
 const PROFILE_SUB_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?profile\/([^/]+)\/?$/i;
 const DICTIONARY_DATA_RE = /^\/_next\/data\/[^/]+\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?dictionary\/([^/]+)\.json$/i;
 const DICTIONARY_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?dictionary\/([^/]+)\/?$/i;
+const HYDRATE_LISTING_DATA_RE = /^\/_next\/data\/[^/]+\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:topics|dictation|shadowing|stories|community-lessons\/tags(?:\/[^/]+)?|community-lessons\/channels\/[^/]+)\.json$/i;
+const HYDRATE_LISTING_PAGE_RE = /^\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:topics|dictation|shadowing|stories|community-lessons\/tags(?:\/[^/]+)?|community-lessons\/channels\/[^/]+)\/?$/i;
 const BLOCKED_BILLING_API_PREFIXES = [
   "/api/prices",
   "/api/promo/active",
@@ -514,6 +569,7 @@ const server = http.createServer(async (req, res) => {
       const buildId = "5yvq-OgoPecVqxR6LR8-B";
       const loc = shadowingDataMatch[1] || "vi";
       const slug = decodeURIComponent(shadowingDataMatch[2]);
+      scheduleLessonView(req, slug);
       const fallbackData = findLessonDataJson(buildId, loc, slug);
       if (fallbackData) {
         await sendFile(req, res, fallbackData);
@@ -534,28 +590,34 @@ const server = http.createServer(async (req, res) => {
 
     const shadowingPageMatch = SHADOWING_PAGE_RE.exec(url.pathname);
     if (shadowingPageMatch) {
-      const served = await sendDynamicShadowingPage(req, res, shadowingPageMatch[1] || "vi", decodeURIComponent(shadowingPageMatch[2]));
+      const slug = decodeURIComponent(shadowingPageMatch[2]);
+      scheduleLessonView(req, slug);
+      const served = await sendDynamicShadowingPage(req, res, shadowingPageMatch[1] || "vi", slug);
       if (served) return;
     }
 
     const dictationDataMatch = DICTATION_DATA_RE.exec(url.pathname);
-    if (dictationDataMatch && !resolveStatic(url.pathname)) {
+    if (dictationDataMatch) {
       const slug = decodeURIComponent(dictationDataMatch[3]);
-      const fallbackData = findLessonDataJson(dictationDataMatch[1], dictationDataMatch[2], slug);
-      if (fallbackData) {
-        await sendFile(req, res, fallbackData);
-        return;
-      }
-      const dynamicData = await buildDynamicDictationLessonData(slug, dictationDataMatch[2] || "vi", { publicDir: PUBLIC });
-      if (dynamicData) {
-        const payload = Buffer.from(JSON.stringify(dynamicData), "utf8");
-        res.writeHead(200, {
-          "content-type": "application/json; charset=utf-8",
-          "content-length": payload.length,
-          "cache-control": MUTABLE_CACHE
-        });
-        res.end(payload);
-        return;
+      scheduleLessonView(req, slug);
+      const staticDictData = resolveStatic(url.pathname);
+      if (!staticDictData) {
+        const fallbackData = findLessonDataJson(dictationDataMatch[1], dictationDataMatch[2], slug);
+        if (fallbackData) {
+          await sendFile(req, res, fallbackData);
+          return;
+        }
+        const dynamicData = await buildDynamicDictationLessonData(slug, dictationDataMatch[2] || "vi", { publicDir: PUBLIC });
+        if (dynamicData) {
+          const payload = Buffer.from(JSON.stringify(dynamicData), "utf8");
+          res.writeHead(200, {
+            "content-type": "application/json; charset=utf-8",
+            "content-length": payload.length,
+            "cache-control": MUTABLE_CACHE
+          });
+          res.end(payload);
+          return;
+        }
       }
     }
 
@@ -676,13 +738,23 @@ const server = http.createServer(async (req, res) => {
 
     const filePath = resolveStatic(url.pathname);
     if (filePath) {
+      const staticDictMatch = DICTATION_PAGE_RE.exec(url.pathname);
+      if (staticDictMatch) {
+        scheduleLessonView(req, decodeURIComponent(staticDictMatch[2]));
+      }
+      if ((req.method ?? "GET") === "GET" && (HYDRATE_LISTING_DATA_RE.test(url.pathname) || HYDRATE_LISTING_PAGE_RE.test(url.pathname))) {
+        await sendHydratedStaticFile(req, res, filePath, url.pathname);
+        return;
+      }
       await sendFile(req, res, filePath);
       return;
     }
 
     const dictationPageMatch = DICTATION_PAGE_RE.exec(url.pathname);
     if (dictationPageMatch) {
-      const served = await sendDynamicDictationPage(req, res, dictationPageMatch[1] || "vi", decodeURIComponent(dictationPageMatch[2]));
+      const slug = decodeURIComponent(dictationPageMatch[2]);
+      scheduleLessonView(req, slug);
+      const served = await sendDynamicDictationPage(req, res, dictationPageMatch[1] || "vi", slug);
       if (served) return;
     }
 

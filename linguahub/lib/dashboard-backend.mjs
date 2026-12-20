@@ -3,6 +3,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { createAnonClient } from "./supabase.mjs";
+import { fetchLessonStatsMap } from "./listening-backend.mjs";
 
 export const LEVEL_MILESTONES_CONFIG = [
   { level: 1, title: "Newcomer", min_xp: 0, reward_diamonds: 0, diamonds: 0 },
@@ -292,7 +293,7 @@ const CAPTURED_YOUTUBE_META = {
     is_pro: false,
     view_count: 0,
     fake_count: 0,
-    total_view_count: 23282
+    total_view_count: 0
   },
   "kikis-delivery-service-official-english-trailer": {
     _id: "686f7e607c5fd89a7883eec3",
@@ -304,7 +305,7 @@ const CAPTURED_YOUTUBE_META = {
     is_pro: false,
     view_count: 0,
     fake_count: 0,
-    total_view_count: 103236
+    total_view_count: 0
   },
   "tom-jerry-official-trailer": {
     _id: "68b80e6db51868ee1bfd872c",
@@ -316,7 +317,7 @@ const CAPTURED_YOUTUBE_META = {
     is_pro: false,
     view_count: 0,
     fake_count: 0,
-    total_view_count: 22523
+    total_view_count: 0
   },
   "mass-crocodile-hatching": {
     _id: "684e358271f8f4d140d52748",
@@ -328,7 +329,7 @@ const CAPTURED_YOUTUBE_META = {
     is_pro: false,
     view_count: 0,
     fake_count: 0,
-    total_view_count: 9327
+    total_view_count: 0
   }
 };
 
@@ -362,9 +363,9 @@ async function buildDailyLessonsList(dataDir, publicDir, assetReader = null) {
             thumbnail: l.thumbnail || "/assets/images/penguin-mascot.png",
             type: l.type || "audio",
             is_pro: false,
-            view_count: Number(l.view_count || 0),
-            fake_count: Number(l.fake_count || 0),
-            total_view_count: Number(l.total_view_count || 12000)
+            view_count: 0,
+            fake_count: 0,
+            total_view_count: 0
           });
         }
       }
@@ -398,6 +399,7 @@ async function buildDailyLessonsList(dataDir, publicDir, assetReader = null) {
     return false;
   };
 
+  const statsMap = await fetchLessonStatsMap();
   const results = [];
   for (const slug of preferredOrder) {
     if (!(await hasCapturedData(slug))) continue;
@@ -411,7 +413,15 @@ async function buildDailyLessonsList(dataDir, publicDir, assetReader = null) {
         : fs.existsSync(path.join(publicDir, relThumb));
       if (!exists) thumb = "/assets/images/penguin-mascot.png";
     }
-    results.push({ ...item, thumbnail: thumb, is_pro: false });
+    const views = statsMap.get(String(item.slug)) ?? statsMap.get(String(item._id)) ?? 0;
+    results.push({
+      ...item,
+      thumbnail: thumb,
+      is_pro: false,
+      view_count: views,
+      fake_count: 0,
+      total_view_count: views
+    });
   }
   return results;
 }

@@ -7,6 +7,8 @@ import { handleAuthAndUserApi } from "./lib/auth-backend.mjs";
 import {
   buildDynamicDictationLessonData,
   buildDynamicTopicData,
+  hydrateCatalogPageProps,
+  recordLessonView,
   resolveCommunityLessonRedirectSlug
 } from "./lib/listening-backend.mjs";
 import { buildDynamicVocabularyDeckData } from "./lib/vocabulary-backend.mjs";
@@ -53,6 +55,8 @@ const PROFILE_SUB_DATA_RE = /^\/_next\/data\/[^/]+\/(?:([a-z]{2}|zh-CN|zh-TW)\/)
 const PROFILE_SUB_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?profile\/([^/]+)\/?$/i;
 const DICTIONARY_DATA_RE = /^\/_next\/data\/[^/]+\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?dictionary\/([^/]+)\.json$/i;
 const DICTIONARY_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?dictionary\/([^/]+)\/?$/i;
+const HYDRATE_LISTING_DATA_RE = /^\/_next\/data\/[^/]+\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:topics|dictation|shadowing|stories|community-lessons\/tags(?:\/[^/]+)?|community-lessons\/channels\/[^/]+)\.json$/i;
+const HYDRATE_LISTING_PAGE_RE = /^\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:topics|dictation|shadowing|stories|community-lessons\/tags(?:\/[^/]+)?|community-lessons\/channels\/[^/]+)\/?$/i;
 const FALLBACK_LOCALE_DATA_RE = /^\/_next\/data\/([^/]+)\/(?:ar|de|el|es|id|ja|ko|ms|pt|ru|th|tr|uk|zh-CN|zh-TW)\/(.+)$/i;
 const FALLBACK_LOCALE_PAGE_RE = /^\/(?:ar|de|el|es|id|ja|ko|ms|pt|ru|th|tr|uk|zh-CN|zh-TW)(?:\/(.*))?$/i;
 const BLOCKED_BILLING_API_PREFIXES = [
@@ -150,6 +154,56 @@ async function resolveStaticAsset(env, origin, pathname, method = "GET") {
     }
   }
   return null;
+}
+
+function isPrefetchRequest(request) {
+  const purpose = String(request.headers.get("purpose") || "").toLowerCase();
+  const secPurpose = String(request.headers.get("sec-purpose") || "").toLowerCase();
+  const mwPrefetch = String(request.headers.get("x-middleware-prefetch") || "");
+  return purpose.includes("prefetch") || secPurpose.includes("prefetch") || mwPrefetch === "1";
+}
+
+function scheduleLessonView(request, execCtx, slug) {
+  if (request.method !== "GET" || isPrefetchRequest(request) || !slug) return;
+  const task = recordLessonView(slug).catch(() => {});
+  if (execCtx && typeof execCtx.waitUntil === "function") {
+    execCtx.waitUntil(task);
+  }
+}
+
+async function sendHydratedStaticResponse(request, assetResponse, assetPath, pathname) {
+  const contentType = contentTypeFor(assetPath) || assetResponse.headers.get("content-type") || "application/octet-stream";
+  const raw = await assetResponse.text();
+  let output = raw;
+  if (HYDRATE_LISTING_DATA_RE.test(pathname)) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed?.pageProps) {
+        await hydrateCatalogPageProps(pathname, parsed.pageProps);
+        output = JSON.stringify(parsed);
+      }
+    } catch {}
+  } else if (HYDRATE_LISTING_PAGE_RE.test(pathname)) {
+    const match = /(<script id="__NEXT_DATA__" type="application\/json"[^>]*>)([\s\S]*?)(<\/script>)/.exec(raw);
+    if (match) {
+      try {
+        const nextData = JSON.parse(match[2]);
+        if (nextData?.props?.pageProps) {
+          await hydrateCatalogPageProps(pathname, nextData.props.pageProps);
+          output = raw.replace(match[0], `${match[1]}${JSON.stringify(nextData)}${match[3]}`);
+        }
+      } catch {}
+    }
+  }
+  const rewritten = rewriteBody(output);
+  const bodyBytes = new TextEncoder().encode(rewritten);
+  const headers = new Headers();
+  headers.set("content-type", contentType);
+  headers.set("cache-control", MUTABLE_CACHE);
+  headers.set("access-control-allow-origin", "*");
+  headers.set("access-control-allow-private-network", "true");
+  headers.set("content-length", String(bodyBytes.byteLength));
+  return new Response(request.method === "HEAD" ? null : bodyBytes, { status: 200, headers });
 }
 
 async function sendAssetResponse(request, assetResponse, assetPath, { status = 200, rewrite = true } = {}) {
@@ -646,7 +700,7 @@ async function handleApi(request, url, assetReader) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, execCtx) {
     try {
       syncEnv(env);
       if (request.method === "OPTIONS") {
@@ -698,6 +752,7 @@ export default {
       if (shadowingDataMatch) {
         const loc = shadowingDataMatch[1] || "vi";
         const slug = decodeURIComponent(shadowingDataMatch[2]);
+        scheduleLessonView(request, execCtx, slug);
         const fallback = await findLessonDataJsonAsset(assetReader, BUILD_ID, loc, slug);
         if (fallback) {
           return sendAssetResponse(request, fallback.response, fallback.assetPath);
@@ -718,17 +773,20 @@ export default {
 
       const shadowingPageMatch = SHADOWING_PAGE_RE.exec(url.pathname);
       if (shadowingPageMatch) {
-        const dynamicShadow = await sendDynamicShadowingPage(request, assetReader, shadowingPageMatch[1] || "vi", decodeURIComponent(shadowingPageMatch[2]));
+        const slug = decodeURIComponent(shadowingPageMatch[2]);
+        scheduleLessonView(request, execCtx, slug);
+        const dynamicShadow = await sendDynamicShadowingPage(request, assetReader, shadowingPageMatch[1] || "vi", slug);
         if (dynamicShadow) return dynamicShadow;
       }
 
       const dictationDataMatch = DICTATION_DATA_RE.exec(url.pathname);
       if (dictationDataMatch) {
+        const slug = decodeURIComponent(dictationDataMatch[3]);
+        scheduleLessonView(request, execCtx, slug);
         const exact = await resolveStaticAsset(env, url.origin, url.pathname, request.method);
         if (exact) {
           return sendAssetResponse(request, exact.response, exact.assetPath);
         }
-        const slug = decodeURIComponent(dictationDataMatch[3]);
         const fallback = await findLessonDataJsonAsset(assetReader, dictationDataMatch[1], dictationDataMatch[2], slug);
         if (fallback) {
           return sendAssetResponse(request, fallback.response, fallback.assetPath);
@@ -889,6 +947,13 @@ export default {
 
       const staticMatch = await resolveStaticAsset(env, url.origin, url.pathname, request.method);
       if (staticMatch) {
+        const staticDictMatch = DICTATION_PAGE_RE.exec(url.pathname);
+        if (staticDictMatch) {
+          scheduleLessonView(request, execCtx, decodeURIComponent(staticDictMatch[2]));
+        }
+        if (request.method === "GET" && (HYDRATE_LISTING_DATA_RE.test(url.pathname) || HYDRATE_LISTING_PAGE_RE.test(url.pathname))) {
+          return sendHydratedStaticResponse(request, staticMatch.response, staticMatch.assetPath, url.pathname);
+        }
         return sendAssetResponse(request, staticMatch.response, staticMatch.assetPath);
       }
 
@@ -900,6 +965,9 @@ export default {
           (await resolveStaticAsset(env, url.origin, `/_next/data/${buildId}/en/${rest}`, request.method)) ||
           (await resolveStaticAsset(env, url.origin, `/_next/data/${buildId}/vi/${rest}`, request.method));
         if (fallbackData) {
+          if (request.method === "GET" && HYDRATE_LISTING_DATA_RE.test(url.pathname)) {
+            return sendHydratedStaticResponse(request, fallbackData.response, fallbackData.assetPath, url.pathname);
+          }
           return sendAssetResponse(request, fallbackData.response, fallbackData.assetPath);
         }
       }
@@ -912,13 +980,18 @@ export default {
           (await resolveStaticAsset(env, url.origin, tail, request.method)) ||
           (await resolveStaticAsset(env, url.origin, rest ? `/vi/${rest}` : "/vi", request.method));
         if (fallbackPage) {
+          if (request.method === "GET" && HYDRATE_LISTING_PAGE_RE.test(url.pathname)) {
+            return sendHydratedStaticResponse(request, fallbackPage.response, fallbackPage.assetPath, url.pathname);
+          }
           return sendAssetResponse(request, fallbackPage.response, fallbackPage.assetPath);
         }
       }
 
       const dictationPageMatch = DICTATION_PAGE_RE.exec(url.pathname);
       if (dictationPageMatch) {
-        const dynamicPage = await sendDynamicDictationPage(request, assetReader, dictationPageMatch[1] || "vi", decodeURIComponent(dictationPageMatch[2]));
+        const slug = decodeURIComponent(dictationPageMatch[2]);
+        scheduleLessonView(request, execCtx, slug);
+        const dynamicPage = await sendDynamicDictationPage(request, assetReader, dictationPageMatch[1] || "vi", slug);
         if (dynamicPage) return dynamicPage;
       }
 

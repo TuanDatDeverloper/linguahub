@@ -20,7 +20,7 @@ function canonicalStoryId(idOrSlug) {
   return story ? String(story._id) : String(idOrSlug || "").trim();
 }
 
-async function fetchStatsAndComments(storyIds) {
+export async function fetchStatsAndComments(storyIds) {
   const statsMap = new Map();
   const commentCounts = new Map();
   if (!storyIds.length) return { statsMap, commentCounts };
@@ -74,9 +74,9 @@ function mergeStory(story, statsMap, commentCounts, favSet) {
   return {
     ...story,
     is_pro: false,
-    total_view_count: Number(story.total_view_count || 0) + extraViews,
-    favorite_count: Number(story.favorite_count || 0) + extraFavs,
-    comment_count: Number(story.comment_count || 0) + extraComments,
+    total_view_count: extraViews,
+    favorite_count: extraFavs,
+    comment_count: extraComments,
     favorited_by_me: favSet ? favSet.has(id) : false
   };
 }
@@ -231,25 +231,24 @@ export async function handleStoriesApi(req, res, url, ctx) {
     const rawId = decodeURIComponent(relatedMatch[1]);
     const limit = Math.min(24, Math.max(1, Number(url.searchParams.get("limit") || 6) || 6));
     const target = findStory(rawId);
-    let candidates = storiesCatalogData.filter((s) => !target || String(s._id) !== String(target._id));
+    const pool = storiesCatalogData.filter((s) => !target || String(s._id) !== String(target._id));
+    const resolved = await resolveSession(req);
+    const poolIds = pool.map((s) => String(s._id));
+    const [{ statsMap, commentCounts }, favSet] = await Promise.all([
+      fetchStatsAndComments(poolIds),
+      fetchUserFavoritesSet(resolved, poolIds)
+    ]);
+    let mergedPool = pool.map((s) => mergeStory(s, statsMap, commentCounts, favSet));
     if (target) {
-      candidates = candidates
+      mergedPool = mergedPool
         .map((s) => ({ story: s, score: scoreRelated(target, s) }))
         .sort((a, b) => (b.score - a.score) || (b.story.total_view_count - a.story.total_view_count))
         .slice(0, limit)
         .map((x) => x.story);
     } else {
-      candidates = candidates.slice(0, limit);
+      mergedPool = mergedPool.slice(0, limit);
     }
-
-    const ids = candidates.map((s) => String(s._id));
-    const resolved = await resolveSession(req);
-    const [{ statsMap, commentCounts }, favSet] = await Promise.all([
-      fetchStatsAndComments(ids),
-      fetchUserFavoritesSet(resolved, ids)
-    ]);
-    const data = candidates.map((s) => mergeStory(s, statsMap, commentCounts, favSet));
-    sendJson(req, res, 200, { status: "success", message: "OK", data }, resolved ? cookieHeaders(resolved) : {});
+    sendJson(req, res, 200, { status: "success", message: "OK", data: mergedPool }, resolved ? cookieHeaders(resolved) : {});
     return true;
   }
 
@@ -267,11 +266,10 @@ export async function handleStoriesApi(req, res, url, ctx) {
       sendJson(req, res, 200, { status: "success", message: "OK", data: { ok: true, view_count: 0 } });
       return true;
     }
-    const baseViews = Number(storiesById.get(storyId)?.total_view_count || 0);
     sendJson(req, res, 200, {
       status: "success",
       message: "OK",
-      data: { ok: true, view_count: baseViews + Number(data || 0) }
+      data: { ok: true, view_count: Number(data || 0) }
     });
     return true;
   }
@@ -279,7 +277,6 @@ export async function handleStoriesApi(req, res, url, ctx) {
   const favMatch = /^\/api\/stories\/([^/]+)\/favorite$/.exec(pathname);
   if (favMatch && method === "GET") {
     const storyId = canonicalStoryId(decodeURIComponent(favMatch[1]));
-    const baseFavs = Number(storiesById.get(storyId)?.favorite_count || 0);
     const anon = createAnonClient();
     const resolved = await resolveSession(req);
     const [statsRes, myFavRes] = await Promise.all([
@@ -303,7 +300,7 @@ export async function handleStoriesApi(req, res, url, ctx) {
         message: "OK",
         data: {
           favorited: !!myFavRes.data,
-          favorite_count: baseFavs + extraFavs
+          favorite_count: extraFavs
         }
       },
       resolved ? cookieHeaders(resolved) : {}
@@ -315,7 +312,6 @@ export async function handleStoriesApi(req, res, url, ctx) {
     const resolved = await requireAuth(req, res);
     if (!resolved) return true;
     const storyId = canonicalStoryId(decodeURIComponent(favMatch[1]));
-    const baseFavs = Number(storiesById.get(storyId)?.favorite_count || 0);
 
     const { data: existing } = await resolved.userClient
       .from("story_favorites")
@@ -359,7 +355,7 @@ export async function handleStoriesApi(req, res, url, ctx) {
         message: "OK",
         data: {
           favorited,
-          favorite_count: baseFavs + extraFavs
+          favorite_count: extraFavs
         }
       },
       cookieHeaders(resolved)
