@@ -219,3 +219,14 @@ Thiết lập đồng bộ icon, favicon, logo và mascot chim cánh cụt cho `
   - Authenticated E2E 2-user (`POST /api/games/sessions` JWT & JSON, feed pagination/filter, top-players, private room wrong/right password, wrong answer bubble, quit/game-over, Elo `1016`/`984`, leaderboard, feed ẩn loss, quick-match ghép bot `LinguaBot Nova`): **`22/22` PASS**.
   - `npx wrangler deploy --dry-run`: `Total Upload: 2365.37 KiB / gzip: 544.75 KiB` (exit 0).
   - Đã tắt server test, xóa script tạm và dọn sạch 2 user test cùng dữ liệu DB (`temp_users_left=0`, `game_sessions_left=0`, `vocab_battle_stats_left=0`).
+
+## Giai đoạn: Xử lý triệt để lỗi React hydration `#418`/`#423` (`2026-12-20`)
+
+- **Nguyên nhân**: HTML SSR tĩnh trong `public/**/*.html` bị chỉnh sửa khi serve (`stripExternalHtmlBlocks()`, `replaceInlineLogoSvg()`, gỡ `ProBadge`/`QuotaWidget`/`BaolingoCard`/Speaking/TOEIC/IELTS, query `?v=`), khiến `hydrateRoot` của Next.js báo mismatch `#418` và `#423` rồi fallback render lại phía client.
+- **Khắc phục (`2cbc781`)**:
+  - Đổi nhánh khởi tạo trong [main-0f4aa6f53e4508ff.js](../../public/_next/static/chunks/main-0f4aa6f53e4508ff.js) từ `hydrateRoot` sang `r.textContent="",(en=w.default.createRoot(r,{onRecoverableError:Q.default})).render(o),ea=!1` (giữ nguyên HTML SSR cho lần vẽ đầu và SEO, tránh duplicate DOM).
+  - Nâng cache-busting đồng bộ `?v=linguahub3` → `?v=linguahub4` trong `main-0f4aa6f53e4508ff.js`, `webpack-54d8d60c88d47f24.js`, và [lib/rewrite.mjs](../../lib/rewrite.mjs).
+- **Kiểm thử production (`50570514439`)**:
+  - `node --check`: `3/3` PASS.
+  - Deploy Cloudflare Workers thành công trong `28s`.
+  - Browser QA trên `https://linguahub.dat5w7w7.workers.dev` (`/vi/games`, `/vi/vocab-battle`, `/vi/vocabulary/typing-game`, `/vi/dashboard`): **`0` console errors (`#418`/`#423` biến mất hoàn toàn), `0` 404/500, `0` duplicate DOM**, `100%` chunk mang `?v=linguahub4`.
