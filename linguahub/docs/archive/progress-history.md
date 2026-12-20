@@ -197,3 +197,25 @@ Thiết lập đồng bộ icon, favicon, logo và mascot chim cánh cụt cho `
   - Authenticated E2E (user tạm, đã xóa sạch sau khi test): **`27/27` PASS** (create/list deck, group, card, import, trigger count, search, publish, user-published, SSR deck user, `_next/data`, study RPC, SM-2 `good`/`again`, due, master, stats, groups-progress, cards, session current/history, reset group, unpublish, delete).
   - `npx wrangler deploy --dry-run`: `Total Upload: 2315.47 KiB / gzip: 533.68 KiB` (exit 0).
   - Đã xóa sạch user test + file SQL tạm trong `scratch/`; trạng thái DB cuối: `cats=6, decks=9, groups=9, cards=196, sum_deck_cards=196, sum_study_count=0, temp_user_left=0`.
+
+## Giai đoạn: Backend PostgreSQL thật, WebSocket Vocab Battle & khôi phục chunk cho Trò chơi (`2026-12-20`)
+
+- **Supabase Migration (`add_games_backend_tables` trên `kzbostitltwpeddpfhqo`)**:
+  - Tạo bảng `public.game_sessions` (`id`, `user_id`, `game`, `deck_id`, `deck_name`, `score`, `victory`, `milestones_cleared`, `milestones_total`, `words_cleared`, `duration_ms`, `result`, `opponent_id`, `opponent_snapshot`, `xp_earned`, `diamonds_earned`, `created_at`) kèm 4 indexes (`created_at`, `game`, `user_id`, `opponent_id`), bật RLS (`SELECT` public, `INSERT`/`DELETE` theo `(SELECT auth.uid()) = user_id`).
+  - Tạo bảng `public.vocab_battle_stats` (`user_id` PK, `elo` default `1000`, `total_games`, `total_wins`, `total_losses`, `total_draws`, `total_rounds_won`, `current_win_streak`, `best_win_streak`, `last_played_at`) kèm index `idx_vocab_battle_stats_elo`, bật RLS (`SELECT` public, `INSERT`/`UPDATE` theo `(SELECT auth.uid()) = user_id`).
+  - Chạy `get_advisors` (`security`, `performance`): 0 cảnh báo bảo mật trên 2 bảng mới.
+- **Backend REST & Real-time Engine**:
+  - Tạo [lib/games-backend.mjs](../../lib/games-backend.mjs): `POST /api/games/sessions` (auth bắt buộc, giải mã JWT/JSON, cập nhật XP/kim cương/`daily_activity`/mission), `GET /api/games/feed` (cursor `before`, filter `game`/`user_id`, lọc `vocab-battle` chỉ trả `win`/`draw`), `GET /api/games/top-players` (tổng hợp điểm theo game/user trong `window_hours`, fallback all-time khi không truyền `window_hours`), `GET /api/vocab-battle/leaderboard`, `GET /api/vocab-battle/activity/:userId`.
+  - Tạo [lib/node-ws.mjs](../../lib/node-ws.mjs) (RFC 6455 pure Node.js) và [lib/vocab-battle-engine.mjs](../../lib/vocab-battle-engine.mjs) (Engine.IO/Socket.IO v4, dùng thẻ thật từ `vocabulary_cards`, gợi ý theo thời gian, quick-match có fallback bot `LinguaBot`, phòng public/private kiểm tra mật khẩu, rematch, quit/disconnect, lưu Elo `K=32`).
+  - Nối vào [lib/auth-backend.mjs](../../lib/auth-backend.mjs), [server.mjs](../../server.mjs) (`server.on("upgrade")`), [worker.mjs](../../worker.mjs) (`WebSocketPair`), gỡ stub `/api/vocab-battle/leaderboard` trong [lib/vocabulary-backend.mjs](../../lib/vocabulary-backend.mjs).
+  - Xóa mock tĩnh `public/api/games/feed.aeb223772a.json`, `public/api/games/top-players.6e77243a98.json`, thư mục `public/api/games/` và gỡ 2 entry khỏi [public/api/_fixtures.json](../../public/api/_fixtures.json).
+- **Khôi phục 16 dynamic webpack chunks cho 10 game solo**:
+  - `7` icon alias chunks: `522`, `5123`, `5265`, `5662`, `5808`, `7744`, `9993`.
+  - `1` runtime chunk dùng chung: `5735` (`useGameQueue`, `GameHud`, `GameSummary`, `playAudio`, `shuffle`).
+  - `8` game canvas chunks: `7712` (`TypingGameCanvas` cho `typing-game`, `word-rain`, `spelling-bee`), `5228` (`WordMatchGame`), `5453` (`QuizMeteorGame`), `5136` (`WordGuessGame`), `1012` (`BubblePopGame`), `8953` (`FruitTossGame`), `378` (`SkyRunnerCanvas`), `8399` (`BridgeBuilderCanvas`).
+- **Kiểm thử & dọn dẹp**:
+  - `node --check`: **`23/23` PASS**.
+  - Public SSR (`14` trang) + `16` chunks + REST APIs + unauth `401` + WS reject `44`: **`36/36` PASS**.
+  - Authenticated E2E 2-user (`POST /api/games/sessions` JWT & JSON, feed pagination/filter, top-players, private room wrong/right password, wrong answer bubble, quit/game-over, Elo `1016`/`984`, leaderboard, feed ẩn loss, quick-match ghép bot `LinguaBot Nova`): **`22/22` PASS**.
+  - `npx wrangler deploy --dry-run`: `Total Upload: 2365.37 KiB / gzip: 544.75 KiB` (exit 0).
+  - Đã tắt server test, xóa script tạm và dọn sạch 2 user test cùng dữ liệu DB (`temp_users_left=0`, `game_sessions_left=0`, `vocab_battle_stats_left=0`).

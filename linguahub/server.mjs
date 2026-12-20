@@ -13,6 +13,8 @@ import {
   resolveCommunityLessonRedirectSlug
 } from "./lib/listening-backend.mjs";
 import { buildDynamicVocabularyDeckData } from "./lib/vocabulary-backend.mjs";
+import { upgradeNodeWebSocket } from "./lib/node-ws.mjs";
+import { getVocabBattleEngine } from "./lib/vocab-battle-engine.mjs";
 
 const ROOT = process.cwd();
 loadEnv(ROOT);
@@ -627,6 +629,24 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     res.writeHead(500, { "content-type": "application/json; charset=utf-8" });
     res.end(JSON.stringify({ error: String(err?.message ?? err) }));
+  }
+});
+
+server.on("upgrade", (req, socket, head) => {
+  try {
+    const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
+    if (!url.pathname.startsWith("/socket.io/")) {
+      socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    const wsAdapter = upgradeNodeWebSocket(req, socket, head);
+    if (!wsAdapter) return;
+    getVocabBattleEngine().attachSocket(wsAdapter, {
+      cookieHeader: req.headers.cookie || ""
+    });
+  } catch {
+    socket.destroy();
   }
 });
 

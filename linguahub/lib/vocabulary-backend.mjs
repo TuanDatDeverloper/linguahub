@@ -584,11 +584,6 @@ export async function handleVocabularyApi(req, res, url, ctx) {
     rewardHelpers
   } = helpers;
 
-  if (pathname === "/api/vocab-battle/leaderboard" && method === "GET") {
-    sendJson(req, res, 200, { status: "success", message: "OK", data: [] });
-    return true;
-  }
-
   if ((pathname === "/api/vocabulary/enc/public" || pathname === "/api/vocabulary/public") && method === "GET") {
     const page = Math.max(1, Number(url.searchParams.get("page") || 1));
     const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit") || 12)));

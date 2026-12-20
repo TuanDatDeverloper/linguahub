@@ -9,6 +9,7 @@ import {
   resolveCommunityLessonRedirectSlug
 } from "./lib/listening-backend.mjs";
 import { buildDynamicVocabularyDeckData } from "./lib/vocabulary-backend.mjs";
+import { getVocabBattleEngine } from "./lib/vocab-battle-engine.mjs";
 
 const MUTABLE_CACHE = "no-cache";
 const BUILD_ID = "5yvq-OgoPecVqxR6LR8-B";
@@ -520,6 +521,75 @@ export default {
       }
 
       const url = new URL(request.url);
+      if (
+        url.pathname.startsWith("/socket.io/") &&
+        String(request.headers.get("upgrade") || "").toLowerCase() === "websocket"
+      ) {
+        const pair = new WebSocketPair();
+        const clientWs = pair[0];
+        const serverWs = pair[1];
+        serverWs.accept();
+        let closed = false;
+        const messageListeners = [];
+        const closeListeners = [];
+        const notifyClose = (code = 1000, reason = "") => {
+          if (closed) return;
+          closed = true;
+          for (const fn of closeListeners) {
+            try {
+              fn(code, reason);
+            } catch {
+            }
+          }
+        };
+        serverWs.addEventListener("message", (event) => {
+          const text = typeof event.data === "string"
+            ? event.data
+            : new TextDecoder().decode(event.data);
+          for (const fn of messageListeners) {
+            try {
+              fn(text);
+            } catch {
+            }
+          }
+        });
+        serverWs.addEventListener("close", (event) => {
+          notifyClose(event.code || 1000, event.reason || "");
+        });
+        serverWs.addEventListener("error", () => {
+          notifyClose(1006, "WebSocket error");
+        });
+        const wsAdapter = {
+          get readyState() {
+            return closed ? 3 : 1;
+          },
+          send(text) {
+            if (closed) return;
+            try {
+              serverWs.send(String(text));
+            } catch {
+            }
+          },
+          close(code = 1000, reason = "") {
+            if (closed) return;
+            try {
+              serverWs.close(code, reason);
+            } catch {
+            }
+            notifyClose(code, reason);
+          },
+          onMessage(fn) {
+            if (typeof fn === "function") messageListeners.push(fn);
+          },
+          onClose(fn) {
+            if (typeof fn === "function") closeListeners.push(fn);
+          }
+        };
+        getVocabBattleEngine().attachSocket(wsAdapter, {
+          cookieHeader: request.headers.get("cookie") || ""
+        });
+        return new Response(null, { status: 101, webSocket: clientWs });
+      }
       const assetReader = createAssetReader(env, url.origin);
 
       if (BLOCKED_BILLING_DATA_RE.test(url.pathname) || BLOCKED_FEATURE_DATA_RE.test(url.pathname)) {

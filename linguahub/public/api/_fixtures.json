@@ -2,8 +2,6 @@
   "GET /api/lessons/daily": "lessons/daily.json",
   "GET /api/promo/active": "promo/active.json",
   "GET /api/stories?sort=popular&page=1&limit=18": "stories.e83fdc67aa.json",
-  "GET /api/games/feed?limit=12": "games/feed.aeb223772a.json",
-  "GET /api/games/top-players?limit=10": "games/top-players.6e77243a98.json",
   "GET /api/exams/published/sets?exam_type_code=IELTS": "exams/published/sets.66ebdee451.json",
   "POST /api/community-lessons/6af5b5a6e6005c9297174b49/view": "community-lessons/6af5b5a6e6005c9297174b49/view.json",
   "GET /api/prices": "prices.json",

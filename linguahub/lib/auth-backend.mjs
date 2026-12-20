@@ -17,6 +17,7 @@ import { handleListeningApi } from "./listening-backend.mjs";
 import { handleStoriesApi } from "./stories-backend.mjs";
 import { handleChatApi } from "./chat-backend.mjs";
 import { handleVocabularyApi } from "./vocabulary-backend.mjs";
+import { handleGamesApi } from "./games-backend.mjs";
 
 const DEFAULT_AVATAR = "/assets/images/favicon/logo.png";
 const DAILY_CHECKIN_REWARD = 50;
@@ -541,7 +542,16 @@ async function refreshSessionCoalesced(anon, refreshToken) {
   return promise;
 }
 
-async function resolveSession(req) {
+export function getRewardHelpers() {
+  return {
+    isoDateInTimezone,
+    isValidMissionsPayload,
+    createDefaultMissions,
+    normalizeProfileRow
+  };
+}
+
+export async function resolveSession(req) {
   const { accessToken, refreshToken } = extractTokens(req);
   if (!accessToken && !refreshToken) return null;
 
@@ -1694,6 +1704,27 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
     }
   });
   if (vocabHandled) return true;
+
+  const gamesHandled = await handleGamesApi(req, res, url, {
+    req,
+    res,
+    url,
+    method,
+    pathname,
+    dataDir,
+    publicDir,
+    assetReader,
+    helpers: {
+      sendJson,
+      requireAuth,
+      resolveSession,
+      parseJsonBody,
+      cookieHeaders,
+      getTimezone,
+      rewardHelpers: getRewardHelpers()
+    }
+  });
+  if (gamesHandled) return true;
 
   const dashboardHandled = await handleDashboardApi({
     req,
