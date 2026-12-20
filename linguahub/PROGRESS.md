@@ -7,7 +7,7 @@ Cập nhật lần cuối: `2026-12-20` | Lịch sử chi tiết các hạng m�
 - **Thương hiệu & tài nguyên tĩnh**: Sử dụng đồng bộ nhận diện `LinguaHub` với logo chữ `L` trắng trên nền xanh dương bo góc (`/assets/images/favicon/logo.png`, `/assets/images/favicon/favicon.svg`).
 - **Cache-busting & Rewrite SSR**:
   - `server.mjs` trả `Cache-Control: no-cache` (`MUTABLE_CACHE`) cho mọi file, khởi chạy qua `node server.mjs --port=4173`.
-  - Không sửa tên file JS trong `_buildManifest.js`; dùng regex trong `rewriteBody()` ([lib/rewrite.mjs](./lib/rewrite.mjs)) cùng `main-0f4aa6f53e4508ff.js` và `webpack-54d8d60c88d47f24.js` để gắn đồng bộ `?v=linguahub5` cho asset `/_next/static/*`.
+  - Không sửa tên file JS trong `_buildManifest.js`; dùng regex trong `rewriteBody()` ([lib/rewrite.mjs](./lib/rewrite.mjs)) cùng `main-0f4aa6f53e4508ff.js` và `webpack-54d8d60c88d47f24.js` để gắn đồng bộ `?v=linguahub7` cho asset `/_next/static/*`.
   - Gỡ khóa `hostname` (`255:0` -> `0:0`) trong hàm `mix()` của module `58102` ([_app-19a95d9017bc66c2.js](./public/_next/static/chunks/pages/_app-19a95d9017bc66c2.js)) để giải mã `pageProps.payload` của bài học và truyện hoạt động trên mọi domain.
 - **Chính sách miễn phí 100%**:
   - Chặn/redirect `302` về `/` (kèm `__N_REDIRECT` cho `_next/data`) các route `/pricing`, `/checkout`, `/activation`, `/affiliate`; API thanh toán/gói/khuyến mãi trả `{"data":[]}`.
@@ -51,6 +51,7 @@ Cập nhật lần cuối: `2026-12-20` | Lịch sử chi tiết các hạng m�
     - Cấu hình **Cloudflare Durable Object `VocabBattleRoom`** (`VOCAB_BATTLE`, migration `v1`) trong [wrangler.jsonc](./wrangler.jsonc) & [worker.mjs](./worker.mjs) cho PvP đồng bộ giữa nhiều isolate.
     - Dọn sạch fixture tĩnh thừa trong `public/api/` (`_fixtures.json` = `{}`; chỉ giữ 4 JSON catalog mà `dashboard-backend.mjs` & `listening-backend.mjs` còn đọc).
     - Kiểm thử: `node --check` **`15/15` PASS**, local API/SSR/chunk/auth-guard **`30/30` PASS**, `npx wrangler deploy --dry-run` (`2435.37 KiB / gzip: 555.47 KiB`, exit 0).
+  - Vá lỗi sau QA production (`?v=linguahub7`): unwrap `data.dictionary` + `audio` + `meaning` trong [pages/dictionary/[word]-22d06399bb25b21b.js](./public/_next/static/chunks/pages/dictionary/[word]-22d06399bb25b21b.js), và lọc bỏ `11` item `avatar_frame` thiếu ảnh trong [lib/shop-catalog.json](./lib/shop-catalog.json) (còn `25/25` item hợp lệ, `0` ảnh thiếu).
 
 ## 3. Lỗi tồn đọng & Tác vụ đang làm dở
 
