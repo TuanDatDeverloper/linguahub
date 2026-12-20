@@ -7,7 +7,7 @@ Cập nhật lần cuối: `2026-12-20` | Lịch sử chi tiết các hạng m�
 - **Thương hiệu & tài nguyên tĩnh**: Sử dụng đồng bộ nhận diện `LinguaHub` với logo chữ `L` trắng trên nền xanh dương bo góc (`/assets/images/favicon/logo.png`, `/assets/images/favicon/favicon.svg`).
 - **Cache-busting & Rewrite SSR**:
   - `server.mjs` trả `Cache-Control: no-cache` (`MUTABLE_CACHE`) cho mọi file, khởi chạy qua `node server.mjs --port=4173`.
-  - Không sửa tên file JS trong `_buildManifest.js`; dùng regex trong `rewriteBody()` ([lib/rewrite.mjs](./lib/rewrite.mjs)) cùng `main-0f4aa6f53e4508ff.js` và `webpack-54d8d60c88d47f24.js` để gắn đồng bộ `?v=linguahub7` cho asset `/_next/static/*`.
+  - Không sửa tên file JS trong `_buildManifest.js`; dùng regex trong `rewriteBody()` ([lib/rewrite.mjs](./lib/rewrite.mjs)) cùng `main-0f4aa6f53e4508ff.js` và `webpack-54d8d60c88d47f24.js` để gắn đồng bộ `?v=linguahub8` cho asset `/_next/static/*`.
   - Gỡ khóa `hostname` (`255:0` -> `0:0`) trong hàm `mix()` của module `58102` ([_app-19a95d9017bc66c2.js](./public/_next/static/chunks/pages/_app-19a95d9017bc66c2.js)) để giải mã `pageProps.payload` của bài học và truyện hoạt động trên mọi domain.
 - **Chính sách miễn phí 100%**:
   - Chặn/redirect `302` về `/` (kèm `__N_REDIRECT` cho `_next/data`) các route `/pricing`, `/checkout`, `/activation`, `/affiliate`; API thanh toán/gói/khuyến mãi trả `{"data":[]}`.
@@ -53,6 +53,7 @@ Cập nhật lần cuối: `2026-12-20` | Lịch sử chi tiết các hạng m�
     - Kiểm thử: `node --check` **`15/15` PASS**, local API/SSR/chunk/auth-guard **`30/30` PASS**, `npx wrangler deploy --dry-run` (`2435.37 KiB / gzip: 555.47 KiB`, exit 0).
   - Vá lỗi sau QA production (`?v=linguahub7`): unwrap `data.dictionary` + `audio` + `meaning` trong [pages/dictionary/[word]-22d06399bb25b21b.js](./public/_next/static/chunks/pages/dictionary/[word]-22d06399bb25b21b.js), và lọc bỏ `11` item `avatar_frame` thiếu ảnh trong [lib/shop-catalog.json](./lib/shop-catalog.json) (còn `25/25` item hợp lệ, `0` ảnh thiếu).
   - Loại bỏ toàn bộ lượt nghe/xem/tương tác giả trên toàn bộ trang, dữ liệu tĩnh và API: migration `add_lesson_stats_table` (`lesson_stats` + RPC `increment_lesson_view`), reset về `0` trên `3.403` JSON, `3.384` HTML, `2.158` payload AES-GCM và `109.801` số hiển thị SSR sau icon `lucide-headphones`/`lucide-eye` (static audit `0` lỗi), cập nhật [lib/listening-backend.mjs](./lib/listening-backend.mjs), [lib/stories-backend.mjs](./lib/stories-backend.mjs), [lib/dashboard-backend.mjs](./lib/dashboard-backend.mjs), [server.mjs](./server.mjs), [worker.mjs](./worker.mjs) để nạp số thật từ Supabase khi render SSR/`_next/data`/API và tự tăng lượt thật khi mở bài học (bỏ qua prefetch). Kiểm thử: `node --check` `16/16` PASS, local SSR/API/increment E2E PASS (đã xóa dữ liệu test về `0`), `wrangler deploy --dry-run` `2439.84 KiB / gzip 556.11 KiB`.
+  - Gỡ badge `AI` và chữ `AI` khỏi thẻ tạo bài học YouTube (`CreateCommunityLessonCard` trong [5247-0206db5333cd284f.js](./public/_next/static/chunks/5247-0206db5333cd284f.js), SSR + rewrite `community-lesson` trong [lib/rewrite.mjs](./lib/rewrite.mjs)), nâng cache-busting lên `?v=linguahub8` (`main` + `webpack`). Kiểm thử: `node --check` `3/3` PASS, local SSR/JSON/chunk PASS, `wrangler deploy --dry-run` `2441.34 KiB / gzip 556.52 KiB`.
 
 ## 3. Lỗi tồn đọng & Tác vụ đang làm dở
 

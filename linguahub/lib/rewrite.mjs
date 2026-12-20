@@ -13,10 +13,18 @@ const TEXT_REWRITES = [
   ["Google veya Apple", "Google"],
   ["Google чи Apple", "Google"],
   ["Google 或 Apple", "Google"],
-  ["/favicon.ico\"", "/favicon.ico?v=linguahub7\""],
-  ["/favicon/96x96.png\"", "/favicon/96x96.png?v=linguahub7\""],
-  ["/assets/images/favicon/favicon.svg\"", "/assets/images/favicon/favicon.svg?v=linguahub7\""],
-  ["/assets/images/favicon/logo.png\"", "/assets/images/favicon/logo.png?v=linguahub7\""]
+  ["/favicon.ico\"", "/favicon.ico?v=linguahub8\""],
+  ["/favicon/96x96.png\"", "/favicon/96x96.png?v=linguahub8\""],
+  ["/assets/images/favicon/favicon.svg\"", "/assets/images/favicon/favicon.svg?v=linguahub8\""],
+  ["/assets/images/favicon/logo.png\"", "/assets/images/favicon/logo.png?v=linguahub8\""],
+  ["Dán link video tiếng Anh, AI sẽ tự tạo transcript và phân loại cấp độ cho bạn.", "Dán link video tiếng Anh có phụ đề để tự động trích xuất transcript và tạo bài học."],
+  ["Paste an English video link and AI will generate the transcript and level for you.", "Paste an English video link with captions to extract the transcript and create a lesson."],
+  ["AI đang trích xuất transcript. Xong là bài học sẽ tự động đăng công khai cho cộng đồng.", "Hệ thống đang trích xuất transcript. Xong là bài học sẽ tự động đăng công khai cho cộng đồng."],
+  ["AI is extracting the transcript. Your lesson will be published to the community automatically when it's ready.", "Extracting the transcript. Your lesson will be published to the community automatically when it's ready."],
+  ["Tự động (AI phân loại)", "Tự động phân loại"],
+  ["Auto (AI classifies)", "Auto classify"],
+  ["Dịch bằng AI", "Dịch tự động"],
+  ["Translate with AI", "Auto translate"]
 ];
 
 const NEW_LOGO_IMAGE_MARKUP =
@@ -130,6 +138,9 @@ function stripExternalHtmlBlocks(text) {
       ""
     );
   }
+  if (result.includes("bg-primary/15 px-2 py-0.5 text-primary")) {
+    result = result.replace(/<span class="inline-flex items-center gap-1 rounded-full bg-primary\/15 px-2 py-0\.5 text-primary">[\s\S]*?<\/span>/g, "");
+  }
   if (result.includes("/practice-english-speaking") || result.includes("/exams/toeic") || result.includes("/exams/ielts") || result.includes("/podcast")) {
     result = result.replace(/<div class="relative"><a\b[^>]*href="\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams\/(?:toeic|ielts)|podcast)\/?"[^>]*>[\s\S]*?<\/a><\/div>/g, "");
     result = result.replace(/<li\b[^>]*><a\b[^>]*href="\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams\/(?:toeic|ielts)|podcast)\/?"[^>]*>[\s\S]*?<\/a><\/li>/g, "");
@@ -150,7 +161,7 @@ export function rewriteBody(bodyText) {
     }
   }
   if (result.includes("/_next/static/")) {
-    result = result.replace(/(src|href)="(\/_next\/static\/[^"?]+\.(?:js|css))(?:\?v=[^"]*)?"/g, '$1="$2?v=linguahub7"');
+    result = result.replace(/(src|href)="(\/_next\/static\/[^"?]+\.(?:js|css))(?:\?v=[^"]*)?"/g, '$1="$2?v=linguahub8"');
   }
   return result;
 }
