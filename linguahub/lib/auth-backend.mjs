@@ -18,6 +18,96 @@ import { handleStoriesApi } from "./stories-backend.mjs";
 import { handleChatApi } from "./chat-backend.mjs";
 import { handleVocabularyApi } from "./vocabulary-backend.mjs";
 import { handleGamesApi } from "./games-backend.mjs";
+import { handleCommunityApi } from "./community-backend.mjs";
+import shopCatalogData from "./shop-catalog.json" with { type: "json" };
+
+const STREAK_CONFIG_DATA = {
+  daily_checkin_reward: 50,
+  freeze_price_diamond: 5000,
+  freeze_max_owned: 7,
+  milestones: [
+    { days: 3, badge_code: "streak_3d", diamonds: 20, freeze_gift: 0, emit_feed: false },
+    { days: 7, badge_code: "streak_7d", diamonds: 50, freeze_gift: 0, emit_feed: false },
+    { days: 14, badge_code: "streak_14d", diamonds: 100, freeze_gift: 0, emit_feed: false },
+    { days: 30, badge_code: "streak_30d", diamonds: 200, freeze_gift: 1, frame_code: "frame_30d", emit_feed: true },
+    { days: 60, badge_code: "streak_60d", diamonds: 350, freeze_gift: 1, emit_feed: true },
+    { days: 90, badge_code: "streak_90d", diamonds: 500, freeze_gift: 1, background_code: "bg_streak_90d", emit_feed: true },
+    { days: 120, badge_code: "streak_120d", diamonds: 700, freeze_gift: 2, emit_feed: true },
+    { days: 180, badge_code: "streak_180d", diamonds: 1000, freeze_gift: 2, background_code: "bg_streak_180d", emit_feed: true },
+    { days: 270, badge_code: "streak_270d", diamonds: 1800, freeze_gift: 2, frame_code: "frame_270d", emit_feed: true },
+    { days: 365, badge_code: "streak_365d", diamonds: 3000, freeze_gift: 3, frame_code: "frame_year_dragon", background_code: "bg_year_dragon", emit_feed: true }
+  ]
+};
+
+const MISSIONS_CONFIG_DATA = {
+  reward_diamond_per_mission: 30,
+  ttl_days: 7,
+  audio: {
+    max_bytes: 5242880,
+    max_duration_ms: 60000,
+    allowed_mimes: [
+      "audio/mpeg",
+      "audio/mp3",
+      "audio/x-mpeg",
+      "audio/mp4",
+      "audio/m4a",
+      "audio/x-m4a",
+      "audio/aac",
+      "audio/x-aac",
+      "audio/wav",
+      "audio/wave",
+      "audio/x-wav",
+      "audio/webm",
+      "audio/ogg",
+      "audio/opus",
+      "audio/3gpp",
+      "audio/3gpp2"
+    ]
+  }
+};
+
+export async function pushNotification(userClient, targetUserId, type, payload = {}) {
+  try {
+    if (!userClient || !targetUserId || !type) return null;
+    const { data } = await userClient.rpc("push_user_notification", {
+      p_target_user_id: String(targetUserId),
+      p_type: String(type),
+      p_payload: payload && typeof payload === "object" ? payload : {}
+    });
+    return data || null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeRankingHistory(profileRow) {
+  const existing = Array.isArray(profileRow?.ranking_history) ? profileRow.ranking_history : [];
+  if (existing.length > 0) return existing;
+  const fallback = [];
+  const overall = Number(profileRow?.stats?.overall_stats?.current_level || profileRow?.stats?.overall_stats?.average_score || 0);
+  const shadow = Number(profileRow?.stats?.shadowing_stats?.current_level || profileRow?.stats?.shadowing_stats?.average_score || 0);
+  const nowIso = new Date().toISOString();
+  if (overall > 0) fallback.push({ type: "dictation", level: Math.round(overall), changed_at: nowIso });
+  if (shadow > 0) fallback.push({ type: "shadowing", level: Math.round(shadow), changed_at: nowIso });
+  return fallback;
+}
+
+function normalizeSentenceNotePayload(row) {
+  const base = row?.payload && typeof row.payload === "object" ? { ...row.payload } : {};
+  const rawSid = base.sentence_id;
+  if (typeof rawSid === "string" && rawSid.trim()) {
+    base.sentence_id = { _id: rawSid.trim() };
+  } else if (rawSid && typeof rawSid === "object" && !rawSid._id && base.id) {
+    base.sentence_id = { ...rawSid, _id: String(base.id) };
+  }
+  return {
+    ...base,
+    _id: row.id,
+    lesson_id: row.lesson_id || base.lesson_id || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
 
 const DEFAULT_AVATAR = "/assets/images/favicon/logo.png";
 const DAILY_CHECKIN_REWARD = 50;
@@ -713,13 +803,8 @@ function formatPurchasedEntry(row) {
   };
 }
 
-async function loadShopCatalog(publicDir, assetReader = null) {
-  const raw = assetReader?.readPublicText
-    ? await assetReader.readPublicText("api/shop/items.2b02713429.json")
-    : await fsp.readFile(path.join(publicDir, "api", "shop", "items.2b02713429.json"), "utf8");
-  if (!raw) return [];
-  const parsed = JSON.parse(rewriteBody(raw));
-  return Array.isArray(parsed?.data?.items) ? parsed.data.items : [];
+async function loadShopCatalog() {
+  return Array.isArray(shopCatalogData?.data?.items) ? shopCatalogData.data.items : [];
 }
 
 function getEffectiveItemPrice(item) {
@@ -1320,14 +1405,14 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
   if (pathname === "/api/user/ranking-history" && method === "GET") {
     const resolved = await requireAuth(req, res);
     if (!resolved) return true;
-    sendJson(req, res, 200, { status: "success", message: "OK", data: resolved.profile.ranking_history || [] }, cookieHeaders(resolved));
+    sendJson(req, res, 200, { status: "success", message: "OK", data: normalizeRankingHistory(resolved.profile) }, cookieHeaders(resolved));
     return true;
   }
 
   if (pathname.startsWith("/api/user/ranking-history/") && method === "GET") {
     const targetId = decodeURIComponent(pathname.slice("/api/user/ranking-history/".length));
     const target = await lookupPublicProfile(targetId);
-    sendJson(req, res, 200, { status: "success", message: "OK", data: target ? target.ranking_history || [] : [] });
+    sendJson(req, res, 200, { status: "success", message: "OK", data: target ? normalizeRankingHistory(target) : [] });
     return true;
   }
 
@@ -1551,6 +1636,11 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
       },
       cookieHeaders(resolved)
     );
+    return true;
+  }
+
+  if (pathname === "/api/streak/config" && method === "GET") {
+    sendJson(req, res, 200, { status: "success", message: "OK", data: STREAK_CONFIG_DATA });
     return true;
   }
 
@@ -1868,6 +1958,11 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
     return true;
   }
 
+  if (pathname === "/api/missions/config" && method === "GET") {
+    sendJson(req, res, 200, { status: "success", message: "OK", data: MISSIONS_CONFIG_DATA });
+    return true;
+  }
+
   if (pathname === "/api/missions/today" && method === "GET") {
     const resolved = await requireAuth(req, res);
     if (!resolved) return true;
@@ -2037,13 +2132,18 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
       .eq("user_id", resolved.profile.id)
       .order("created_at", { ascending: false })
       .range(start, start + limit - 1);
-    const list = (data || []).map((n) => ({
-      ...(n.payload || {}),
-      _id: n.id,
-      type: n.type,
-      read: n.is_read,
-      createdAt: n.created_at
-    }));
+    const list = (data || []).map((n) => {
+      const payload = n.payload && typeof n.payload === "object" ? n.payload : {};
+      return {
+        ...payload,
+        data: payload.data && typeof payload.data === "object" ? payload.data : { total_count: 1 },
+        _id: n.id,
+        type: n.type,
+        read: n.is_read,
+        createdAt: n.created_at,
+        created_at: n.created_at
+      };
+    });
     sendJson(req, res, 200, { status: "success", message: "OK", data: list }, cookieHeaders(resolved));
     return true;
   }
@@ -2152,13 +2252,7 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
         .order("created_at", { ascending: false });
       if (lessonId) query = query.eq("lesson_id", lessonId);
       const { data } = await query;
-      const notes = (data || []).map((n) => ({
-        ...(n.payload || {}),
-        _id: n.id,
-        lesson_id: n.lesson_id,
-        createdAt: n.created_at,
-        updatedAt: n.updated_at
-      }));
+      const notes = (data || []).map(normalizeSentenceNotePayload);
       sendJson(req, res, 200, { status: "success", message: "OK", data: notes }, cookieHeaders(resolved));
       return true;
     }
@@ -2168,6 +2262,19 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
         sendJson(req, res, 400, { status: "error", message: "Invalid JSON body", data: null });
         return true;
       }
+      const rawSid = typeof body.sentence_id === "object" && body.sentence_id ? body.sentence_id._id : body.sentence_id;
+      const sentenceId = rawSid ? String(rawSid).trim() : "";
+      const storedPayload = {
+        ...body,
+        ...(sentenceId
+          ? {
+              sentence_id:
+                typeof body.sentence_id === "object" && body.sentence_id
+                  ? { ...body.sentence_id, _id: sentenceId }
+                  : { _id: sentenceId }
+            }
+          : {})
+      };
       const id = "note_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
       const { data, error } = await resolved.userClient
         .from("sentence_notes")
@@ -2175,7 +2282,7 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
           id,
           user_id: resolved.profile.id,
           lesson_id: body.lesson_id || null,
-          payload: body
+          payload: storedPayload
         })
         .select("*")
         .single();
@@ -2190,7 +2297,7 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
         {
           status: "success",
           message: "Saved",
-          data: { ...(data.payload || {}), _id: data.id, createdAt: data.created_at, updatedAt: data.updated_at }
+          data: normalizeSentenceNotePayload(data)
         },
         cookieHeaders(resolved)
       );
@@ -2199,15 +2306,57 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
   }
 
   if (pathname.startsWith("/api/sentence-notes/")) {
-    const noteId = decodeURIComponent(pathname.slice("/api/sentence-notes/".length));
+    const paramId = decodeURIComponent(pathname.slice("/api/sentence-notes/".length));
     const resolved = await requireAuth(req, res);
     if (!resolved) return true;
+    if (method === "POST") {
+      const body = (await parseJsonBody(req)) || {};
+      const sentenceId = String(paramId || (typeof body.sentence_id === "object" ? body.sentence_id?._id : body.sentence_id) || "").trim();
+      const storedPayload = {
+        ...body,
+        ...(sentenceId
+          ? {
+              sentence_id:
+                typeof body.sentence_id === "object" && body.sentence_id
+                  ? { ...body.sentence_id, _id: sentenceId }
+                  : { _id: sentenceId }
+            }
+          : {})
+      };
+      const id = "note_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+      const { data, error } = await resolved.userClient
+        .from("sentence_notes")
+        .insert({
+          id,
+          user_id: resolved.profile.id,
+          lesson_id: body.lesson_id || null,
+          payload: storedPayload
+        })
+        .select("*")
+        .single();
+      if (error) {
+        sendJson(req, res, 400, { status: "error", message: error.message, data: null });
+        return true;
+      }
+      sendJson(
+        req,
+        res,
+        200,
+        {
+          status: "success",
+          message: "Saved",
+          data: normalizeSentenceNotePayload(data)
+        },
+        cookieHeaders(resolved)
+      );
+      return true;
+    }
     if (method === "PUT") {
       const body = await parseJsonBody(req);
       const { data: existing } = await resolved.userClient
         .from("sentence_notes")
         .select("*")
-        .eq("id", noteId)
+        .eq("id", paramId)
         .eq("user_id", resolved.profile.id)
         .maybeSingle();
       if (!existing) {
@@ -2218,7 +2367,7 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
       const { data, error } = await resolved.userClient
         .from("sentence_notes")
         .update({ payload: mergedPayload, updated_at: new Date().toISOString() })
-        .eq("id", noteId)
+        .eq("id", paramId)
         .eq("user_id", resolved.profile.id)
         .select("*")
         .single();
@@ -2233,7 +2382,7 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
         {
           status: "success",
           message: "Updated",
-          data: { ...(data.payload || {}), _id: data.id, createdAt: data.created_at, updatedAt: data.updated_at }
+          data: normalizeSentenceNotePayload(data)
         },
         cookieHeaders(resolved)
       );
@@ -2243,21 +2392,41 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
       await resolved.userClient
         .from("sentence_notes")
         .delete()
-        .eq("id", noteId)
+        .eq("id", paramId)
         .eq("user_id", resolved.profile.id);
       sendJson(req, res, 200, { status: "success", message: "Deleted", data: null }, cookieHeaders(resolved));
       return true;
     }
   }
 
-  if (pathname === "/api/community-stats/my-stats" && method === "GET") {
+  if (pathname === "/api/shop/items" && method === "GET") {
+    const allItems = await loadShopCatalog();
+    const typeFilter = String(url.searchParams.get("type") || "").trim();
+    const searchFilter = String(url.searchParams.get("search") || "").trim().toLowerCase();
+    const page = Math.max(1, Number(url.searchParams.get("page") || 1));
+    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || 100)));
+    const filtered = allItems.filter((item) => {
+      if (typeFilter && typeFilter !== "all" && item.type !== typeFilter) return false;
+      if (searchFilter) {
+        const hay = `${item.name || ""} ${item.description || ""}`.toLowerCase();
+        if (!hay.includes(searchFilter)) return false;
+      }
+      return true;
+    });
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const items = filtered.slice((page - 1) * limit, page * limit);
     sendJson(req, res, 200, {
       status: "success",
       message: "OK",
       data: {
-        total_posts_created: 0,
-        total_comments_created: 0,
-        total_votes_received: 0
+        items,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages
+        }
       }
     });
     return true;
@@ -2473,6 +2642,26 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
   });
   if (storiesHandled) return true;
 
+  const communityHandled = await handleCommunityApi(req, res, url, {
+    req,
+    res,
+    url,
+    method,
+    pathname,
+    dataDir,
+    publicDir,
+    assetReader,
+    helpers: {
+      sendJson,
+      requireAuth,
+      resolveSession,
+      parseJsonBody,
+      cookieHeaders,
+      pushNotification
+    }
+  });
+  if (communityHandled) return true;
+
   const chatHandled = await handleChatApi(req, res, url, {
     req,
     res,
@@ -2487,7 +2676,8 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
       requireAuth,
       resolveSession,
       parseJsonBody,
-      cookieHeaders
+      cookieHeaders,
+      pushNotification
     }
   });
   if (chatHandled) return true;
@@ -2506,7 +2696,8 @@ export async function handleAuthAndUserApi(req, res, url, dataDir, publicDir, as
       requireAuth,
       resolveSession,
       parseJsonBody,
-      cookieHeaders
+      cookieHeaders,
+      pushNotification
     }
   });
   if (listeningHandled) return true;

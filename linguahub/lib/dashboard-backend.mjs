@@ -173,6 +173,27 @@ export async function recordDailyActivity(userClient, userId, dateStr, deltas = 
   return row;
 }
 
+export function appendRankingHistoryPoint(existingHistory, mode, scoreValue) {
+  const type = mode === "shadowing" ? "shadowing" : "dictation";
+  const level = Math.max(0, Math.round(Number(scoreValue || 0)));
+  const nowIso = new Date().toISOString();
+  const today = nowIso.slice(0, 10);
+  const history = Array.isArray(existingHistory) ? [...existingHistory] : [];
+  if (level <= 0) return history;
+  const idx = history.findIndex(
+    (entry) =>
+      String(entry?.type || "dictation") === type &&
+      String(entry?.changed_at || "").slice(0, 10) === today
+  );
+  const point = { type, level, changed_at: nowIso };
+  if (idx >= 0) {
+    history[idx] = point;
+  } else {
+    history.push(point);
+  }
+  return history.slice(-90);
+}
+
 export async function applyProfileRewards(userClient, profile, opts, helpers) {
   const {
     xpDelta = 0,
@@ -711,6 +732,12 @@ export async function handleDashboardApi(ctx) {
         );
     }
 
+    const nextRankingHistory = appendRankingHistoryPoint(
+      resolved.profile.ranking_history,
+      mode,
+      nextStats.overall_stats?.current_level || sentenceScore
+    );
+
     const reward = await applyProfileRewards(
       resolved.userClient,
       resolved.profile,
@@ -724,7 +751,8 @@ export async function handleDashboardApi(ctx) {
         extraProfileFields: {
           completed_sentences: completedSentences,
           stats: nextStats,
-          lesson_progress: lp
+          lesson_progress: lp,
+          ranking_history: nextRankingHistory
         }
       },
       helpers
@@ -816,6 +844,12 @@ export async function handleDashboardApi(ctx) {
         : prevShadow
     };
 
+    const nextRankingHistory = appendRankingHistoryPoint(
+      resolved.profile.ranking_history,
+      mode,
+      mode === "shadowing" ? nextShadowAvg : Math.max(score, Number(prevOverall.current_level || 0))
+    );
+
     const reward = await applyProfileRewards(
       resolved.userClient,
       resolved.profile,
@@ -828,7 +862,8 @@ export async function handleDashboardApi(ctx) {
         autoMissionType: mode,
         extraProfileFields: {
           lesson_progress: lp,
-          stats: nextStats
+          stats: nextStats,
+          ranking_history: nextRankingHistory
         }
       },
       helpers

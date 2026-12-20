@@ -113,7 +113,16 @@ function sanitizeIlikeTerm(raw) {
 
 export async function handleChatApi(req, res, url, ctx) {
   const { method, pathname, helpers } = ctx;
-  const { sendJson, requireAuth, resolveSession, parseJsonBody, cookieHeaders } = helpers;
+  const { sendJson, requireAuth, resolveSession, parseJsonBody, cookieHeaders, pushNotification } = helpers;
+
+  const senderFromProfile = (profile) => ({
+    uid: String(profile.id),
+    displayName: profile.display_name || profile.username || "LinguaHub Learner",
+    photoURL: profile.photo_url || "/assets/images/favicon/logo.png",
+    selected_avatar_frame: profile.selected_avatar_frame || null,
+    level: Number(profile.level || 1),
+    premium: profile.premium || { status: "inactive", is_lifetime: false, expires_at: null }
+  });
 
   if (pathname === "/api/community-chat" && method === "GET") {
     const locale = String(url.searchParams.get("locale") || "").trim();
@@ -593,6 +602,15 @@ export async function handleChatApi(req, res, url, ctx) {
       saved = ins;
     }
 
+    if (pushNotification && receiverId !== me) {
+      const sender = senderFromProfile(resolved.profile);
+      await pushNotification(resolved.userClient, receiverId, "FRIEND_REQUEST", {
+        latest_sender: sender,
+        senders: [sender],
+        data: { total_count: 1 }
+      });
+    }
+
     sendJson(
       req,
       res,
@@ -629,6 +647,14 @@ export async function handleChatApi(req, res, url, ctx) {
     if (!updated) {
       sendJson(req, res, 404, { status: "error", message: "Friend request not found", data: null }, cookieHeaders(resolved));
       return true;
+    }
+    if (action === "accept" && pushNotification && updated.requester_id && String(updated.requester_id) !== me) {
+      const sender = senderFromProfile(resolved.profile);
+      await pushNotification(resolved.userClient, updated.requester_id, "FRIEND_REQUEST_ACCEPTED", {
+        latest_sender: sender,
+        senders: [sender],
+        data: { total_count: 1 }
+      });
     }
     sendJson(req, res, 200, { status: "success", message: "OK", data: updated }, cookieHeaders(resolved));
     return true;
@@ -994,6 +1020,16 @@ export async function handleChatApi(req, res, url, ctx) {
       convUpdate.user2_last_read_at = nowIso;
     }
     await resolved.userClient.from("private_conversations").update(convUpdate).eq("id", convId);
+
+    if (pushNotification && partnerId !== me) {
+      const sender = senderFromProfile(resolved.profile);
+      await pushNotification(resolved.userClient, partnerId, "PRIVATE_MESSAGE", {
+        latest_sender: sender,
+        senders: [sender],
+        conversation_id: convId,
+        data: { total_count: 1, conversation_id: convId }
+      });
+    }
 
     sendJson(req, res, 201, { status: "success", message: "OK", data: formatPrivateMessage(msg) }, cookieHeaders(resolved));
     return true;

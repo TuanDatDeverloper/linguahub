@@ -1134,7 +1134,67 @@ async function lookupDictionaryWord(word) {
 
 export async function handleListeningApi(req, res, url, ctx) {
   const { method, pathname, helpers } = ctx;
-  const { sendJson, requireAuth, resolveSession, parseJsonBody, cookieHeaders } = helpers;
+  const { sendJson, requireAuth, resolveSession, parseJsonBody, cookieHeaders, pushNotification } = helpers;
+
+  if (pathname === "/api/lessons/suggest" && method === "GET") {
+    const catalog = await loadCatalog(ctx);
+    const lessonId = String(url.searchParams.get("lesson_id") || "").trim();
+    const limit = Math.min(20, Math.max(1, Number(url.searchParams.get("limit") || 6)));
+    const resolved = await resolveSession(req);
+    const completedIds = new Set(
+      (resolved?.profile?.lesson_progress?.completed || []).map((item) =>
+        String(item?.lesson_id?._id || item?.lesson_id || item?._id || item)
+      )
+    );
+    const all = catalog.allLessons || [];
+    const current = all.find((l) => String(l._id) === lessonId || String(l.slug) === lessonId) || null;
+    const picked = [];
+    const usedIds = new Set();
+    if (current) usedIds.add(String(current._id));
+
+    const pushCandidates = (list) => {
+      for (const item of list) {
+        if (picked.length >= limit) break;
+        const id = String(item._id);
+        if (usedIds.has(id) || completedIds.has(id)) continue;
+        usedIds.add(id);
+        picked.push({
+          ...item,
+          is_pro: false,
+          is_free: true,
+          total_view_count: Number(item.total_view_count ?? item.view_count ?? 1000)
+        });
+      }
+    };
+
+    if (current?.topic_id) {
+      const sameTopic = catalog.lessonsByTopicId.get(String(current.topic_id)) || [];
+      const currentOrder = Number(current.order || 0);
+      const upcoming = sameTopic
+        .filter((l) => Number(l.order || 0) >= currentOrder)
+        .sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
+      pushCandidates(upcoming);
+      pushCandidates(sameTopic);
+    }
+    pushCandidates(sortLessonsList(all, "view"));
+    if (picked.length < limit) {
+      for (const item of all) {
+        if (picked.length >= limit) break;
+        const id = String(item._id);
+        if (usedIds.has(id)) continue;
+        usedIds.add(id);
+        picked.push({
+          ...item,
+          is_pro: false,
+          is_free: true,
+          total_view_count: Number(item.total_view_count ?? item.view_count ?? 1000)
+        });
+      }
+    }
+
+    sendJson(req, res, 200, { status: "success", message: "OK", data: picked }, cookieHeaders(resolved));
+    return true;
+  }
 
   if (pathname === "/api/lessons" && method === "GET") {
     const catalog = await loadCatalog(ctx);
@@ -1923,6 +1983,45 @@ export async function handleListeningApi(req, res, url, ctx) {
       if (error) {
         sendJson(req, res, 400, { status: "error", message: error.message, data: null }, cookieHeaders(resolved));
         return true;
+      }
+      if (parentId && pushNotification) {
+        const { data: parentRow } = await resolved.userClient
+          .from("lesson_comments")
+          .select("user_id")
+          .eq("id", parentId)
+          .maybeSingle();
+        if (parentRow?.user_id && String(parentRow.user_id) !== String(resolved.profile.id)) {
+          const sender = {
+            uid: String(resolved.profile.id),
+            displayName: resolved.profile.display_name || resolved.profile.username || "LinguaHub Learner",
+            photoURL: resolved.profile.photo_url || "/assets/images/favicon/logo.png",
+            selected_avatar_frame: resolved.profile.selected_avatar_frame || null,
+            level: Number(resolved.profile.level || 1),
+            premium: resolved.profile.premium || { status: "inactive", is_lifetime: false, expires_at: null }
+          };
+          const notifType =
+            resourceType === "story"
+              ? "STORY_COMMENT_REPLY"
+              : resourceType === "grammar"
+                ? "GRAMMAR_COMMENT_REPLY"
+                : "LESSON_COMMENT_REPLY";
+          const notifPayload = {
+            latest_sender: sender,
+            senders: [sender],
+            comment_id: inserted.id,
+            data: { total_count: 1, comment_id: inserted.id }
+          };
+          if (resourceType === "story") {
+            notifPayload.story_id = resourceId;
+            notifPayload.story_slug = resourceId;
+          } else if (resourceType === "grammar") {
+            notifPayload.grammar_id = resourceId;
+          } else {
+            notifPayload.lesson_id = resourceId;
+            notifPayload.lesson_slug = resourceId;
+          }
+          await pushNotification(resolved.userClient, parentRow.user_id, notifType, notifPayload);
+        }
       }
       sendJson(
         req,

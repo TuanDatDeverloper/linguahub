@@ -13,6 +13,7 @@ import {
   resolveCommunityLessonRedirectSlug
 } from "./lib/listening-backend.mjs";
 import { buildDynamicVocabularyDeckData } from "./lib/vocabulary-backend.mjs";
+import { buildDynamicCommunityPostData } from "./lib/community-backend.mjs";
 import { upgradeNodeWebSocket } from "./lib/node-ws.mjs";
 import { getVocabBattleEngine } from "./lib/vocab-battle-engine.mjs";
 
@@ -134,7 +135,13 @@ const RESERVED_VOCAB_SLUGS = new Set([
   "word-rain"
 ]);
 const COMMUNITY_LESSON_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?community-lessons\/([^/]+)(?:\/(edit))?\/?$/i;
-const PROFILE_SUB_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?profile\/[^/]+\/?$/i;
+const COMMUNITY_LESSON_EDIT_DATA_RE = /^\/_next\/data\/[^/]+\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?community-lessons\/([^/]+)\/edit\.json$/i;
+const COMMUNITY_POST_DATA_RE = /^\/_next\/data\/[^/]+\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?community\/([^/]+)\.json$/i;
+const COMMUNITY_POST_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?community\/([^/]+)\/?$/i;
+const PROFILE_SUB_DATA_RE = /^\/_next\/data\/[^/]+\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?profile\/([^/]+)\.json$/i;
+const PROFILE_SUB_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?profile\/([^/]+)\/?$/i;
+const DICTIONARY_DATA_RE = /^\/_next\/data\/[^/]+\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?dictionary\/([^/]+)\.json$/i;
+const DICTIONARY_PAGE_RE = /^\/(?:([a-z]{2}|zh-CN|zh-TW)\/)?dictionary\/([^/]+)\/?$/i;
 const BLOCKED_BILLING_API_PREFIXES = [
   "/api/prices",
   "/api/promo/active",
@@ -325,10 +332,10 @@ async function sendDynamicVocabularyPage(req, res, locale, slug) {
 
 async function sendDynamicMyVocabularyDetailPage(req, res, locale, id) {
   const loc = locale === "en" ? "en" : "vi";
-  const templateFile =
-    safeJoin(PUBLIC, path.join(loc, "my-vocabulary.html")) && isFile(safeJoin(PUBLIC, path.join(loc, "my-vocabulary.html")))
-      ? safeJoin(PUBLIC, path.join(loc, "my-vocabulary.html"))
-      : safeJoin(PUBLIC, path.join("vi", "my-vocabulary.html"));
+  let templateFile = safeJoin(PUBLIC, path.join(loc, "my-vocabulary.html"));
+  if (!templateFile || !isFile(templateFile)) {
+    templateFile = safeJoin(PUBLIC, path.join("vi", "my-vocabulary.html"));
+  }
   if (!templateFile || !isFile(templateFile)) return false;
 
   const templateHtml = await fsp.readFile(templateFile, "utf8");
@@ -354,6 +361,62 @@ async function sendDynamicMyVocabularyDetailPage(req, res, locale, id) {
     /<script src="\/_next\/static\/chunks\/pages\/my-vocabulary-8b194174d7f50f96\.js(?:\?v=[^"]*)?"[^>]*><\/script>/,
     detailScripts
   );
+
+  const payload = Buffer.from(rewriteBody(injected), "utf8");
+  res.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "content-length": payload.length,
+    "cache-control": MUTABLE_CACHE
+  });
+  if (req.method === "HEAD") {
+    res.end();
+    return true;
+  }
+  res.end(payload);
+  return true;
+}
+
+async function loadLocalePageDataPayload(locale, routeKey) {
+  const buildId = "5yvq-OgoPecVqxR6LR8-B";
+  const localesToTry = Array.from(new Set([locale, "vi", "en"].filter(Boolean)));
+  for (const loc of localesToTry) {
+    const candidate = safeJoin(PUBLIC, path.join("_next", "data", buildId, loc, `${routeKey}.json`));
+    if (candidate && isFile(candidate)) {
+      try {
+        const parsed = JSON.parse(await fsp.readFile(candidate, "utf8"));
+        return { pageProps: { ...(parsed?.pageProps || {}) }, __N_SSP: true };
+      } catch {
+      }
+    }
+  }
+  return { pageProps: {}, __N_SSP: true };
+}
+
+async function sendInjectedTemplatePage(req, res, { templateRel, pageName, query, locale, pageProps, scriptRegex, replacementScript }) {
+  let templateFile = safeJoin(PUBLIC, templateRel);
+  if (!templateFile || !isFile(templateFile)) {
+    const fallbackRel = templateRel.replace(/^en\//, "vi/");
+    templateFile = safeJoin(PUBLIC, fallbackRel);
+  }
+  if (!templateFile || !isFile(templateFile)) return false;
+
+  const templateHtml = await fsp.readFile(templateFile, "utf8");
+  const nextDataMatch = /(<script id="__NEXT_DATA__" type="application\/json"[^>]*>)([\s\S]*?)(<\/script>)/.exec(templateHtml);
+  if (!nextDataMatch) return false;
+
+  const nextData = JSON.parse(nextDataMatch[2]);
+  nextData.page = pageName;
+  nextData.query = query;
+  nextData.locale = locale || "vi";
+  if (pageProps) {
+    nextData.props = { ...(nextData.props || {}), pageProps };
+  }
+
+  let injected = templateHtml.replace(
+    nextDataMatch[0],
+    `${nextDataMatch[1]}${JSON.stringify(nextData)}${nextDataMatch[3]}`
+  );
+  injected = injected.replace(scriptRegex, replacementScript);
 
   const payload = Buffer.from(rewriteBody(injected), "utf8");
   res.writeHead(200, {
@@ -543,6 +606,60 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    const communityPostDataMatch = COMMUNITY_POST_DATA_RE.exec(url.pathname);
+    if (communityPostDataMatch) {
+      const data = await buildDynamicCommunityPostData(decodeURIComponent(communityPostDataMatch[2]), communityPostDataMatch[1] || "vi", { publicDir: PUBLIC });
+      const payload = Buffer.from(JSON.stringify(data), "utf8");
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "content-length": payload.length,
+        "cache-control": MUTABLE_CACHE
+      });
+      res.end(payload);
+      return;
+    }
+
+    const profileSubDataMatch = PROFILE_SUB_DATA_RE.exec(url.pathname);
+    if (profileSubDataMatch) {
+      const data = await loadLocalePageDataPayload(profileSubDataMatch[1] || "vi", "profile");
+      const payload = Buffer.from(JSON.stringify(data), "utf8");
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "content-length": payload.length,
+        "cache-control": MUTABLE_CACHE
+      });
+      res.end(payload);
+      return;
+    }
+
+    const commEditDataMatch = COMMUNITY_LESSON_EDIT_DATA_RE.exec(url.pathname);
+    if (commEditDataMatch) {
+      const data = await loadLocalePageDataPayload(commEditDataMatch[1] || "vi", "community-lessons");
+      const payload = Buffer.from(JSON.stringify(data), "utf8");
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "content-length": payload.length,
+        "cache-control": MUTABLE_CACHE
+      });
+      res.end(payload);
+      return;
+    }
+
+    const dictDataMatch = DICTIONARY_DATA_RE.exec(url.pathname);
+    if (dictDataMatch) {
+      const word = decodeURIComponent(dictDataMatch[2]);
+      const base = await loadLocalePageDataPayload(dictDataMatch[1] || "vi", "dashboard");
+      base.pageProps = { ...(base.pageProps || {}), word };
+      const payload = Buffer.from(JSON.stringify(base), "utf8");
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "content-length": payload.length,
+        "cache-control": MUTABLE_CACHE
+      });
+      res.end(payload);
+      return;
+    }
+
     if (url.pathname === "/cdn-cgi/rum") {
       res.writeHead(204);
       res.end();
@@ -592,31 +709,77 @@ const server = http.createServer(async (req, res) => {
 
     const commLessonMatch = COMMUNITY_LESSON_PAGE_RE.exec(url.pathname);
     if (commLessonMatch && !["channels", "tags"].includes(commLessonMatch[2].toLowerCase())) {
-      const loc = commLessonMatch[1] ? `/${commLessonMatch[1]}` : "/vi";
+      const loc = commLessonMatch[1] || "vi";
       if (commLessonMatch[3]) {
-        const fallbackComm = resolveStatic(`${loc}/community-lessons`) || resolveStatic("/vi/community-lessons");
-        if (fallbackComm) {
-          await sendFile(req, res, fallbackComm);
-          return;
-        }
+        const lessonId = decodeURIComponent(commLessonMatch[2]);
+        const served = await sendInjectedTemplatePage(req, res, {
+          templateRel: path.join(loc === "en" ? "en" : "vi", "community-lessons.html"),
+          pageName: "/community-lessons/[id]/edit",
+          query: { id: lessonId },
+          locale: loc,
+          scriptRegex: /<script src="\/_next\/static\/chunks\/pages\/community-lessons-b5d3a760e4eaf9f7\.js(?:\?v=[^"]*)?"[^>]*><\/script>/,
+          replacementScript:
+            '<script src="/_next/static/chunks/3425-30308441a00eafc5.js" defer=""></script>' +
+            '<script src="/_next/static/chunks/pages/community-lessons/%5Bid%5D/edit-c421edf03967351f.js" defer=""></script>'
+        });
+        if (served) return;
       } else {
         const targetSlug = await resolveCommunityLessonRedirectSlug(decodeURIComponent(commLessonMatch[2]), { publicDir: PUBLIC });
         if (targetSlug) {
-          res.writeHead(302, { Location: `${loc}/lessons/dictation/${targetSlug}`, "cache-control": MUTABLE_CACHE });
+          res.writeHead(302, { Location: `/${loc}/lessons/dictation/${targetSlug}`, "cache-control": MUTABLE_CACHE });
           res.end();
           return;
         }
       }
     }
 
+    const commPostMatch = COMMUNITY_POST_PAGE_RE.exec(url.pathname);
+    if (commPostMatch) {
+      const loc = commPostMatch[1] || "vi";
+      const postId = decodeURIComponent(commPostMatch[2]);
+      const data = await buildDynamicCommunityPostData(postId, loc, { publicDir: PUBLIC });
+      const served = await sendInjectedTemplatePage(req, res, {
+        templateRel: path.join(loc === "en" ? "en" : "vi", "community.html"),
+        pageName: "/community/[postId]",
+        query: { postId },
+        locale: loc,
+        pageProps: data.pageProps,
+        scriptRegex: /<script src="\/_next\/static\/chunks\/pages\/community-8dbbfaf0fe11f4d4\.js(?:\?v=[^"]*)?"[^>]*><\/script>/,
+        replacementScript: '<script src="/_next/static/chunks/pages/community/%5BpostId%5D-c1a74b918b372a1c.js" defer=""></script>'
+      });
+      if (served) return;
+    }
+
+    const dictPageMatch = DICTIONARY_PAGE_RE.exec(url.pathname);
+    if (dictPageMatch) {
+      const loc = dictPageMatch[1] || "vi";
+      const word = decodeURIComponent(dictPageMatch[2]);
+      const base = await loadLocalePageDataPayload(loc, "dashboard");
+      const served = await sendInjectedTemplatePage(req, res, {
+        templateRel: path.join(loc === "en" ? "en" : "vi", "dashboard.html"),
+        pageName: "/dictionary/[word]",
+        query: { word },
+        locale: loc,
+        pageProps: { ...(base.pageProps || {}), word },
+        scriptRegex: /<script src="\/_next\/static\/chunks\/pages\/dashboard-2e4aff35c224b098\.js(?:\?v=[^"]*)?"[^>]*><\/script>/,
+        replacementScript: '<script src="/_next/static/chunks/pages/dictionary/%5Bword%5D-22d06399bb25b21b.js" defer=""></script>'
+      });
+      if (served) return;
+    }
+
     const profileSubMatch = PROFILE_SUB_PAGE_RE.exec(url.pathname);
     if (profileSubMatch) {
       const loc = profileSubMatch[1] || "vi";
-      const profileFallback = resolveStatic(`/${loc}/profile`) || resolveStatic("/vi/profile") || resolveStatic("/profile");
-      if (profileFallback) {
-        await sendFile(req, res, profileFallback);
-        return;
-      }
+      const id = decodeURIComponent(profileSubMatch[2]);
+      const served = await sendInjectedTemplatePage(req, res, {
+        templateRel: path.join(loc === "en" ? "en" : "vi", "profile.html"),
+        pageName: "/profile/[id]",
+        query: { id },
+        locale: loc,
+        scriptRegex: /<script src="\/_next\/static\/chunks\/pages\/profile-2b88f9b3b3fc29df\.js(?:\?v=[^"]*)?"[^>]*><\/script>/,
+        replacementScript: '<script src="/_next/static/chunks/pages/profile/%5Bid%5D-9a0d6898358096ed.js" defer=""></script>'
+      });
+      if (served) return;
     }
 
     const notFound = safeJoin(PUBLIC, "404.html");

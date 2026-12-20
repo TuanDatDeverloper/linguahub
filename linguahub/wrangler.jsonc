@@ -20,5 +20,19 @@
   },
   "vars": {
     "SITE_URL": "https://linguahub.dat5w7w7.workers.dev"
-  }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "VOCAB_BATTLE",
+        "class_name": "VocabBattleRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["VocabBattleRoom"]
+    }
+  ]
 }

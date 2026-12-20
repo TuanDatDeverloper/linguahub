@@ -871,6 +871,10 @@ class VocabBattleEngine {
 
 let singletonEngine = null;
 
+export function createVocabBattleEngine() {
+  return new VocabBattleEngine();
+}
+
 export function getVocabBattleEngine() {
   if (!singletonEngine) {
     singletonEngine = new VocabBattleEngine();

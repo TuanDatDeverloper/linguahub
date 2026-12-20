@@ -238,3 +238,33 @@ Thiết lập đồng bộ icon, favicon, logo và mascot chim cánh cụt cho `
 - Thêm `podcast` vào `BLOCKED_FEATURE_PAGE_RE` và `BLOCKED_FEATURE_DATA_RE` trong [server.mjs](../../server.mjs) & [worker.mjs](../../worker.mjs) (redirect `302 -> /` và trả `__N_REDIRECT: "/"` cho `_next/data`).
 - Xóa `public/podcast/` và `public/assets/podcast/`; giữ nguyên `community-lessons/tags/podcast.*`.
 - `node --check`: `7/7` PASS.
+
+
+## Giai đoạn: Hoàn thiện toàn bộ backend còn thiếu, dynamic chunks & Durable Object Vocab Battle (`2026-12-20`)
+
+- **Supabase Migration (`add_community_feedback_errors_and_notifications_rpc` trên `kzbostitltwpeddpfhqo`)**:
+  - Tạo 7 bảng mới: `community_post_categories` (9 danh mục seed), `community_posts` (3 bài viết mẫu sạch `vi`/`en`), `community_post_votes`, `community_post_comments`, `community_post_comment_votes`, `feedbacks` (3 đánh giá mẫu), `content_error_reports` kèm indexes và RLS đầy đủ với `(select auth.uid())`.
+  - Tạo 3 triggers tự đồng bộ đếm (`private.sync_community_post_vote_count`, `private.sync_community_post_comment_counts`, `private.sync_community_comment_vote_count`).
+  - Tạo 2 RPCs `SECURITY DEFINER`: `public.increment_community_post_view(text)` và `public.push_user_notification(uuid, text, jsonb)`.
+- **Vá endpoint lỗi & config động**:
+  - Di chuyển catalog cửa hàng sang [lib/shop-catalog.json](../../lib/shop-catalog.json), thêm `GET /api/shop/items` động trong [lib/auth-backend.mjs](../../lib/auth-backend.mjs) (fix 404 trên `/vi/shop`).
+  - Sửa `POST /api/sentence-notes/:sentenceId` và chuẩn hóa `sentence_id` dạng `{ _id }` trên `GET`/`POST /api/sentence-notes`.
+  - Chuyển `GET /api/streak/config` và `GET /api/missions/config` sang xử lý động trong [lib/auth-backend.mjs](../../lib/auth-backend.mjs).
+  - Tự ghi `ranking_history` (theo ngày/chế độ, tối đa 90 điểm) trong [lib/dashboard-backend.mjs](../../lib/dashboard-backend.mjs) khi nộp câu hoặc hoàn thành bài học; thêm fallback tổng hợp từ `stats` trong `GET /api/user/ranking-history*`.
+- **Backend mới & Thông báo**:
+  - Tạo [lib/community-backend.mjs](../../lib/community-backend.mjs): CRUD/vote/comments/replies cho `/api/posts*`, thống kê thật `/api/community-stats/my-stats`, `/api/feedback/public|my` & `POST /api/feedback`, `POST /api/sentence-errors`, `POST /api/vocabulary-errors` và `buildDynamicCommunityPostData`.
+  - Thêm `GET /api/lessons/suggest` trong [lib/listening-backend.mjs](../../lib/listening-backend.mjs).
+  - Nối `pushNotification` vào vote/comment/reply cộng đồng, `FRIEND_REQUEST`, `FRIEND_REQUEST_ACCEPTED`, `PRIVATE_MESSAGE` ([lib/chat-backend.mjs](../../lib/chat-backend.mjs)), `LESSON_COMMENT_REPLY`/`STORY_COMMENT_REPLY` ([lib/listening-backend.mjs](../../lib/listening-backend.mjs)).
+- **Dynamic SSR & 4 webpack chunks còn thiếu**:
+  - Tạo [3425-30308441a00eafc5.js](../../public/_next/static/chunks/3425-30308441a00eafc5.js), [pages/profile/[id]-9a0d6898358096ed.js](../../public/_next/static/chunks/pages/profile/[id]-9a0d6898358096ed.js), [pages/community-lessons/[id]/edit-c421edf03967351f.js](../../public/_next/static/chunks/pages/community-lessons/[id]/edit-c421edf03967351f.js), [pages/dictionary/[word]-22d06399bb25b21b.js](../../public/_next/static/chunks/pages/dictionary/[word]-22d06399bb25b21b.js).
+  - Bổ sung SSR & `_next/data` động cho `/community/[postId]`, `/profile/[id]`, `/community-lessons/[id]/edit`, `/dictionary/[word]` trong [server.mjs](../../server.mjs) & [worker.mjs](../../worker.mjs); nâng cache-busting `?v=linguahub5` → `?v=linguahub6`.
+- **Cloudflare Durable Object cho Vocab Battle**:
+  - Export `createVocabBattleEngine()` trong [lib/vocab-battle-engine.mjs](../../lib/vocab-battle-engine.mjs).
+  - Thêm class `VocabBattleRoom extends DurableObject` trong [worker.mjs](../../worker.mjs) và khai báo `VOCAB_BATTLE` + migration `v1` (`new_sqlite_classes`) trong [wrangler.jsonc](../../wrangler.jsonc).
+- **Dọn dẹp fixture tĩnh**:
+  - Xóa toàn bộ fixture thừa trong `public/api/` (`exams`, `posts`, `shop`, `streak`, `promo`, `stories`, `leaderboard`, `missions`, `lessons/daily.json`, `lessons.9497393d47.json`, `prices.json`, `wallet.json`, `streak.json`, `community-lessons/6af5b5a6e6005c9297174b49`) và đặt `public/api/_fixtures.json` = `{}`; giữ nguyên 4 JSON catalog còn được `dashboard-backend.mjs` & `listening-backend.mjs` đọc.
+- **Kiểm thử**:
+  - `node --check`: **`15/15` PASS**.
+  - Local HTTP/API/SSR/chunk/auth-guard (`127.0.0.1:4188`): **`30/30` PASS**.
+  - `npx wrangler deploy --dry-run`: `Total Upload: 2435.37 KiB / gzip: 555.47 KiB` (exit 0).
+  - Chưa chạy `wrangler deploy` trực tiếp do môi trường local không có `CLOUDFLARE_API_TOKEN` (sẽ tự deploy qua GitHub Actions khi push lên `main`).
