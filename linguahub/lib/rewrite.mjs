@@ -160,6 +160,21 @@ export function rewriteBody(bodyText) {
       result = result.split(from).join(to);
     }
   }
+  const siteOrigin =
+    typeof process !== "undefined" && process.env && typeof process.env.SITE_URL === "string"
+      ? process.env.SITE_URL.trim().replace(/\/+$/, "")
+      : "";
+  const ogViUrl = `${siteOrigin}/assets/images/og-preview-vi.jpg?v=linguahub9`;
+  const ogEnUrl = `${siteOrigin}/assets/images/og-preview-en.jpg?v=linguahub9`;
+  if (result.includes("/assets/images/preview_vi.webp")) {
+    result = result.replace(/(["'])\/assets\/images\/preview_vi\.webp(?:\?[^"']*)?\1/g, `$1${ogViUrl}$1`);
+  }
+  if (result.includes("/assets/images/preview_en.webp")) {
+    result = result.replace(/(["'])\/assets\/images\/preview_en\.webp(?:\?[^"']*)?\1/g, `$1${ogEnUrl}$1`);
+  }
+  if (result.includes("/preview.webp")) {
+    result = result.replace(/(["'])\/preview\.webp(?:\?[^"']*)?\1/g, `$1${ogEnUrl}$1`);
+  }
   if (result.includes("/_next/static/")) {
     result = result.replace(/(src|href)="(\/_next\/static\/[^"?]+\.(?:js|css))(?:\?v=[^"]*)?"/g, '$1="$2?v=linguahub8"');
   }
