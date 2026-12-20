@@ -13,10 +13,10 @@ const TEXT_REWRITES = [
   ["Google veya Apple", "Google"],
   ["Google чи Apple", "Google"],
   ["Google 或 Apple", "Google"],
-  ["/favicon.ico\"", "/favicon.ico?v=linguahub4\""],
-  ["/favicon/96x96.png\"", "/favicon/96x96.png?v=linguahub4\""],
-  ["/assets/images/favicon/favicon.svg\"", "/assets/images/favicon/favicon.svg?v=linguahub4\""],
-  ["/assets/images/favicon/logo.png\"", "/assets/images/favicon/logo.png?v=linguahub4\""]
+  ["/favicon.ico\"", "/favicon.ico?v=linguahub5\""],
+  ["/favicon/96x96.png\"", "/favicon/96x96.png?v=linguahub5\""],
+  ["/assets/images/favicon/favicon.svg\"", "/assets/images/favicon/favicon.svg?v=linguahub5\""],
+  ["/assets/images/favicon/logo.png\"", "/assets/images/favicon/logo.png?v=linguahub5\""]
 ];
 
 const NEW_LOGO_IMAGE_MARKUP =
@@ -130,10 +130,10 @@ function stripExternalHtmlBlocks(text) {
       ""
     );
   }
-  if (result.includes("/practice-english-speaking") || result.includes("/exams/toeic") || result.includes("/exams/ielts")) {
-    result = result.replace(/<div class="relative"><a\b[^>]*href="\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams\/(?:toeic|ielts))"[^>]*>[\s\S]*?<\/a><\/div>/g, "");
-    result = result.replace(/<li\b[^>]*><a\b[^>]*href="\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams\/(?:toeic|ielts))"[^>]*>[\s\S]*?<\/a><\/li>/g, "");
-    result = result.replace(/<a\b[^>]*href="\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams\/(?:toeic|ielts))"[^>]*>[\s\S]*?<\/a>/g, "");
+  if (result.includes("/practice-english-speaking") || result.includes("/exams/toeic") || result.includes("/exams/ielts") || result.includes("/podcast")) {
+    result = result.replace(/<div class="relative"><a\b[^>]*href="\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams\/(?:toeic|ielts)|podcast)\/?"[^>]*>[\s\S]*?<\/a><\/div>/g, "");
+    result = result.replace(/<li\b[^>]*><a\b[^>]*href="\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams\/(?:toeic|ielts)|podcast)\/?"[^>]*>[\s\S]*?<\/a><\/li>/g, "");
+    result = result.replace(/<a\b[^>]*href="\/(?:(?:[a-z]{2}|zh-CN|zh-TW)\/)?(?:practice-english-speaking|exams\/(?:toeic|ielts)|podcast)\/?"[^>]*>[\s\S]*?<\/a>/g, "");
   }
   return result;
 }
@@ -150,7 +150,7 @@ export function rewriteBody(bodyText) {
     }
   }
   if (result.includes("/_next/static/")) {
-    result = result.replace(/(src|href)="(\/_next\/static\/[^"?]+\.(?:js|css))(?:\?v=[^"]*)?"/g, '$1="$2?v=linguahub4"');
+    result = result.replace(/(src|href)="(\/_next\/static\/[^"?]+\.(?:js|css))(?:\?v=[^"]*)?"/g, '$1="$2?v=linguahub5"');
   }
   return result;
 }

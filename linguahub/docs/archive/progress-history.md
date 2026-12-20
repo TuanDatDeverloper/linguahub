@@ -230,3 +230,11 @@ Thiết lập đồng bộ icon, favicon, logo và mascot chim cánh cụt cho `
   - `node --check`: `3/3` PASS.
   - Deploy Cloudflare Workers thành công trong `28s`.
   - Browser QA trên `https://linguahub.dat5w7w7.workers.dev` (`/vi/games`, `/vi/vocab-battle`, `/vi/vocabulary/typing-game`, `/vi/dashboard`): **`0` console errors (`#418`/`#423` biến mất hoàn toàn), `0` 404/500, `0` duplicate DOM**, `100%` chunk mang `?v=linguahub4`.
+
+## Giai đoạn: Gỡ bỏ hoàn toàn trang Podcast (`2026-12-20`)
+
+- Gỡ liên kết `/podcast/` khỏi sidebar ([7963-07d6ff3cd7352ba9.js](../../public/_next/static/chunks/7963-07d6ff3cd7352ba9.js)), header và footer ([8874-b7741a5847b900ff.js](../../public/_next/static/chunks/8874-b7741a5847b900ff.js)).
+- Cập nhật `stripExternalHtmlBlocks()` trong [lib/rewrite.mjs](../../lib/rewrite.mjs) để lọc link `href="/podcast/"` (và theo locale) mà không ảnh hưởng tag `/community-lessons/tags/podcast`, nâng cache-busting `?v=linguahub4` → `?v=linguahub5` đồng bộ ở `lib/rewrite.mjs`, `main-0f4aa6f53e4508ff.js`, `webpack-54d8d60c88d47f24.js`.
+- Thêm `podcast` vào `BLOCKED_FEATURE_PAGE_RE` và `BLOCKED_FEATURE_DATA_RE` trong [server.mjs](../../server.mjs) & [worker.mjs](../../worker.mjs) (redirect `302 -> /` và trả `__N_REDIRECT: "/"` cho `_next/data`).
+- Xóa `public/podcast/` và `public/assets/podcast/`; giữ nguyên `community-lessons/tags/podcast.*`.
+- `node --check`: `7/7` PASS.
